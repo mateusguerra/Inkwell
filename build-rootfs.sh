@@ -56,8 +56,15 @@ cp fonts/*.ttf "$S/usr/share/fonts/inkwell/"
 for p in home splash wifi bluetooth settings notes sketch browser books sshapp dashboard quill quill-code inkllm tap; do cp out/$p "$S/usr/local/bin/"; done
 cp out/triking "$S/usr/local/games/"
 if [ -d downloads/bt/site-packages ]; then
-    mkdir -p "$S/usr/lib/python3.12/site-packages"
-    cp -R downloads/bt/site-packages/. "$S/usr/lib/python3.12/site-packages/"
+    PYTHON_BIN=$(basename "$(readlink "$S/usr/bin/python3")")
+    PYTHON_VERSION=${PYTHON_BIN#python}
+    case "$PYTHON_VERSION" in
+        [0-9]*.[0-9]*) ;;
+        *) echo "cannot determine staged Python version from $PYTHON_BIN" >&2; exit 1 ;;
+    esac
+    PYTHON_SITE="$S/usr/lib/python$PYTHON_VERSION/site-packages"
+    mkdir -p "$PYTHON_SITE"
+    cp -R downloads/bt/site-packages/. "$PYTHON_SITE/"
 fi
 if [ -f downloads/bt/uhid.ko ] && [ ! -f "$S/usr/local/lib/modules/uhid.ko" ]; then
     mkdir -p "$S/usr/local/lib/modules"
