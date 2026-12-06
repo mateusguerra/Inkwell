@@ -116,8 +116,6 @@ static void toast(const char *msg) {
 
 /* ---- keyboard ----------------------------------------------------------- */
 
-enum { K_NONE = 0, K_BACK = -1, K_ENTER = -2, K_SHIFT = -3, K_SYMBOLS = -4, K_SPACE = -5 };
-
 static const char *const kb_letters[4] = {"1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"};
 static const char *const kb_symbols[4] = {"1234567890", "!@#$%^&*()", "-_=+[]{};:", "'\",.?/\\|"};
 static int kb_shift, kb_sym;
@@ -263,17 +261,23 @@ static int text_entry(const char *title, const char *prompt, char *buf, int n, i
             else kb_down(e.x, e.y);
             continue;
         }
-        if (e.type != EV_TAP) continue;
-        if (hit(back_btn, e.x, e.y)) { press_forget(); return 0; }
-        if (secret && hit(show_btn, e.x, e.y)) {
-            press_forget();
-            shown = !shown;
-            pill(show_btn, shown ? "Hide" : "Show", 0);
-            field_draw(buf, secret, shown);
-            refresh(MARGIN, FIELD_Y, W - 2 * MARGIN, FIELD_H + 28 + 80, WF_GL16, 0, 0);
-            continue;
+        int c = K_NONE, len = strlen(buf);
+        if (e.type == EV_KEY_DOWN) {
+            if (e.key == K_ESC) return 0;
+            c = e.key;
+        } else {
+            if (e.type != EV_TAP) continue;
+            if (hit(back_btn, e.x, e.y)) { press_forget(); return 0; }
+            if (secret && hit(show_btn, e.x, e.y)) {
+                press_forget();
+                shown = !shown;
+                pill(show_btn, shown ? "Hide" : "Show", 0);
+                field_draw(buf, secret, shown);
+                refresh(MARGIN, FIELD_Y, W - 2 * MARGIN, FIELD_H + 28 + 80, WF_GL16, 0, 0);
+                continue;
+            }
+            c = kb_tap(e.x, e.y);
         }
-        int c = kb_tap(e.x, e.y), len = strlen(buf);
         if (c == K_NONE) continue;
         if (c == K_ENTER) return 1;
         if (c == K_BACK) {

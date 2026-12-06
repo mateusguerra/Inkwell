@@ -449,6 +449,50 @@ static int text_wrap(font *f, int px, const char *t, int max_w, void (*emit)(con
 static int touchfd = -1, keyfd = -1, keyfd2 = -1;
 static int tx0, tx1, ty0, ty1;
 
+#define MAX_KBDS 4
+static int kbdfds[MAX_KBDS] = {-1, -1, -1, -1};
+static dev_t kbddevs[MAX_KBDS];
+static int kbd_mods;
+static dev_t touch_rdev, key_rdev, key2_rdev;
+
+enum {
+    K_NONE = 0, K_BACK = -1, K_ENTER = -2, K_SHIFT = -3, K_SYMBOLS = -4, K_SPACE = -5,
+    K_TAB = -6, K_ESC = -7, K_UP = -8, K_DOWN = -9, K_LEFT = -10, K_RIGHT = -11,
+    K_HOME = -12, K_END = -13, K_PGUP = -14, K_PGDN = -15, K_DEL = -16
+};
+enum { MOD_SHIFT = 1, MOD_CTRL = 2, MOD_ALT = 4, MOD_CAPS = 8 };
+
+static int bit_test(const unsigned char *b, int bit) { return (b[bit / 8] >> (bit % 8)) & 1; }
+
+static int is_kbd_fd(int fd) {
+    unsigned char evb[(EV_MAX + 7) / 8] = {0}, keyb[(KEY_MAX + 7) / 8] = {0};
+    if (ioctl(fd, EVIOCGBIT(0, sizeof evb), evb) < 0 || !bit_test(evb, EV_KEY)) return 0;
+    if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof keyb), keyb) < 0) return 0;
+    return bit_test(keyb, KEY_A) && bit_test(keyb, KEY_ENTER) && bit_test(keyb, KEY_SPACE);
+}
+
+static void input_scan_kbds(void) {
+    for (int n = 0; n < 16; n++) {
+        char path[32];
+        snprintf(path, sizeof path, "/dev/input/event%d", n);
+        struct stat st;
+        if (stat(path, &st) != 0) continue;
+        if ((touchfd >= 0 && st.st_rdev == touch_rdev) ||
+            (keyfd >= 0 && st.st_rdev == key_rdev) ||
+            (keyfd2 >= 0 && st.st_rdev == key2_rdev)) continue;
+        int seen = 0;
+        for (int k = 0; k < MAX_KBDS; k++) if (kbdfds[k] >= 0 && kbddevs[k] == st.st_rdev) { seen = 1; break; }
+        if (seen) continue;
+        int slot = -1;
+        for (int k = 0; k < MAX_KBDS; k++) if (kbdfds[k] < 0) { slot = k; break; }
+        if (slot < 0) break;
+        int fd = open(path, O_RDONLY | O_NONBLOCK);
+        if (fd < 0) continue;
+        if (is_kbd_fd(fd)) { kbdfds[slot] = fd; kbddevs[slot] = st.st_rdev; }
+        else close(fd);
+    }
+}
+
 /* Where the finger last was, kept across apps. The kernel only reports a
  * coordinate that changed, so a tap landing exactly where the previous one
  * lifted sends no position at all. While another app runs, its taps move
@@ -475,22 +519,27 @@ static void input_open(void) {
         if (fd < 0) continue;
         ioctl(fd, EVIOCGNAME(sizeof name), name);
         struct input_absinfo ax, ay;
+        struct stat st;
+        if (fstat(fd, &st) != 0) { close(fd); continue; }
         if (touchfd < 0 && ioctl(fd, EVIOCGABS(ABS_MT_POSITION_X), &ax) == 0 &&
             ioctl(fd, EVIOCGABS(ABS_MT_POSITION_Y), &ay) == 0 && ax.maximum > 0) {
-            touchfd = fd; tx0 = ax.minimum; tx1 = ax.maximum; ty0 = ay.minimum; ty1 = ay.maximum;
+            touchfd = fd; touch_rdev = st.st_rdev; tx0 = ax.minimum; tx1 = ax.maximum; ty0 = ay.minimum; ty1 = ay.maximum;
             touch_load();
         } else if ((keyfd < 0 || keyfd2 < 0) && (strstr(name, "onkey") || (board_pw4() && strstr(name, "power")))) {
-            if (keyfd < 0) keyfd = fd; else keyfd2 = fd;
+            if (keyfd < 0) { keyfd = fd; key_rdev = st.st_rdev; }
+            else { keyfd2 = fd; key2_rdev = st.st_rdev; }
         } else {
             close(fd);
         }
     }
+    input_scan_kbds();
 }
 
 /* EV_DOWN when a finger lands, EV_MOVE while it drags, EV_TAP when it lifts
- * (with the position where it landed, plus where it lifted in ux, uy). */
-enum { EV_NONE, EV_TAP, EV_POWER, EV_DOWN, EV_MOVE };
-typedef struct { int type, x, y, ux, uy; } event;
+ * (with the position where it landed, plus where it lifted in ux, uy),
+ * EV_KEY_DOWN when a hardware keyboard key is pressed or repeats. */
+enum { EV_NONE, EV_TAP, EV_POWER, EV_DOWN, EV_MOVE, EV_KEY_DOWN };
+typedef struct { int type, x, y, ux, uy, key, mods; } event;
 
 /* Events are queued, because several can arrive while the panel is busy
  * refreshing, and a fast typist would otherwise lose keys. */
@@ -555,10 +604,81 @@ static int power_pressed(void) {
     return 1;
 }
 
+static int kbd_translate(int code, int mods) {
+    int sh = (mods & MOD_SHIFT) != 0;
+    int caps = (mods & MOD_CAPS) != 0;
+    static const char row1[] = "1234567890-=", row1s[] = "!@#$%^&*()_+";
+    if (code >= KEY_1 && code <= KEY_EQUAL) return (sh ? row1s : row1)[code - KEY_1];
+    static const char qrow[] = "qwertyuiop[]", qrows[] = "QWERTYUIOP{}";
+    if (code >= KEY_Q && code <= KEY_RIGHTBRACE) {
+        char c = qrow[code - KEY_Q];
+        if (c >= 'a' && c <= 'z') return (sh ^ caps) ? c - 32 : c;
+        return sh ? qrows[code - KEY_Q] : c;
+    }
+    static const char arow[] = "asdfghjkl;'`", arows[] = "ASDFGHJKL:\"~";
+    if (code >= KEY_A && code <= KEY_GRAVE) {
+        char c = arow[code - KEY_A];
+        if (c >= 'a' && c <= 'z') return (sh ^ caps) ? c - 32 : c;
+        return sh ? arows[code - KEY_A] : c;
+    }
+    if (code == KEY_BACKSLASH) return sh ? '|' : '\\';
+    static const char zrow[] = "zxcvbnm,./", zrows[] = "ZXCVBNM<>?";
+    if (code >= KEY_Z && code <= KEY_SLASH) {
+        char c = zrow[code - KEY_Z];
+        if (c >= 'a' && c <= 'z') return (sh ^ caps) ? c - 32 : c;
+        return sh ? zrows[code - KEY_Z] : c;
+    }
+    switch (code) {
+    case KEY_SPACE: return ' ';
+    case KEY_ENTER: case KEY_KPENTER: return K_ENTER;
+    case KEY_BACKSPACE: return K_BACK;
+    case KEY_TAB: return K_TAB;
+    case KEY_ESC: return K_ESC;
+    case KEY_UP: return K_UP;
+    case KEY_DOWN: return K_DOWN;
+    case KEY_LEFT: return K_LEFT;
+    case KEY_RIGHT: return K_RIGHT;
+    case KEY_HOME: return K_HOME;
+    case KEY_END: return K_END;
+    case KEY_PAGEUP: return K_PGUP;
+    case KEY_PAGEDOWN: return K_PGDN;
+    case KEY_DELETE: return K_DEL;
+    default: return K_NONE;
+    }
+}
+
+static void kbd_read(int quiet) {
+    struct input_event ev[64];
+    for (int k = 0; k < MAX_KBDS; k++) {
+        if (kbdfds[k] < 0) continue;
+        long n;
+        while ((n = read(kbdfds[k], ev, sizeof ev)) > 0) {
+            for (int i = 0; i < n / (long)sizeof *ev; i++) {
+                struct input_event *e = &ev[i];
+                if (e->type != EV_KEY) continue;
+                int c = e->code, v = e->value;
+                if (c == KEY_LEFTSHIFT || c == KEY_RIGHTSHIFT) { if (v) kbd_mods |= MOD_SHIFT; else kbd_mods &= ~MOD_SHIFT; continue; }
+                if (c == KEY_LEFTCTRL || c == KEY_RIGHTCTRL) { if (v) kbd_mods |= MOD_CTRL; else kbd_mods &= ~MOD_CTRL; continue; }
+                if (c == KEY_LEFTALT || c == KEY_RIGHTALT) { if (v) kbd_mods |= MOD_ALT; else kbd_mods &= ~MOD_ALT; continue; }
+                if (c == KEY_CAPSLOCK && v == 1) { kbd_mods ^= MOD_CAPS; continue; }
+                if (v != 1 && v != 2) continue;
+                int key = kbd_translate(c, kbd_mods);
+                if (key != K_NONE && !quiet) evq_push((event){EV_KEY_DOWN, 0, 0, 0, 0, key, kbd_mods});
+            }
+        }
+        if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) {
+            close(kbdfds[k]);
+            kbdfds[k] = -1;
+            kbd_mods = 0;
+        }
+    }
+}
+
 static void input_events(int quiet) {
     struct input_event ev[64];
     long n;
-    if (power_pressed() && !quiet) evq_push((event){EV_POWER, 0, 0, 0, 0});
+    if (power_pressed() && !quiet) evq_push((event){EV_POWER, 0, 0, 0, 0, 0, 0});
+    kbd_read(quiet);
     while (touchfd >= 0 && (n = read(touchfd, ev, sizeof ev)) > 0)
         for (int i = 0; i < n / (long)sizeof *ev; i++) {
             struct input_event *e = &ev[i];
@@ -588,19 +708,23 @@ static void input_events(int quiet) {
  * measured on the clock, so touches that queue nothing (a resting finger, a
  * drag with want_moves off) can't stretch the timeout. */
 static event input_wait(int timeout_ms) {
+    static long last_kbd_scan;
     long deadline = timeout_ms >= 0 ? mono_ms() + timeout_ms : 0;
     /* Waiting for ever is done a minute at a time, so idle sleep can step in. */
     /* A timeout of 0 still looks once, without blocking, as it always did. */
     for (int first = 1; evq_head == evq_tail; first = 0) {
-        long left = timeout_ms >= 0 ? deadline - mono_ms() : 60000;
+        long now = mono_ms();
+        if (now - last_kbd_scan >= 2000) { input_scan_kbds(); last_kbd_scan = now; }
+        long left = timeout_ms >= 0 ? deadline - now : 60000;
         if (left <= 0 && !(first && timeout_ms == 0)) break;
         if (left < 0) left = 0;
-        int step = left > 60000 ? 60000 : (int)left;
-        struct pollfd p[3] = {{touchfd, POLLIN, 0}, {keyfd, POLLIN, 0}, {keyfd2, POLLIN, 0}};
-        if (poll(p, 3, step) > 0) { input_read(); continue; }
+        int step = left > 2000 ? 2000 : (int)left;
+        struct pollfd p[3 + MAX_KBDS] = {{touchfd, POLLIN, 0}, {keyfd, POLLIN, 0}, {keyfd2, POLLIN, 0}};
+        for (int k = 0; k < MAX_KBDS; k++) p[3 + k] = (struct pollfd){kbdfds[k], POLLIN, 0};
+        if (poll(p, 3 + MAX_KBDS, step) > 0) { input_read(); continue; }
         idle_check();
     }
-    if (evq_head == evq_tail) return (event){EV_NONE, 0, 0, 0, 0};
+    if (evq_head == evq_tail) return (event){EV_NONE, 0, 0, 0, 0, 0, 0};
     event e = evq[evq_head];
     evq_head = (evq_head + 1) % EVQ;
     return e;

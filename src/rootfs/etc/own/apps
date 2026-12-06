@@ -1,4 +1,4 @@
-# Label|icon|command. Icons: quill book globe page pencil wifi crown gear drop key calendar
+# Label|icon|command. Icons: quill book globe page pencil wifi crown gear drop key bluetooth calendar
 Quill|quill|/usr/local/bin/quill
 TriKing|crown|/usr/local/games/triking
 Browser|globe|/usr/local/bin/browser
@@ -7,5 +7,6 @@ Notes|page|/usr/local/bin/notes
 Books|book|/usr/local/bin/books
 Dashboard|calendar|/usr/local/bin/dashboard
 Wi-Fi|wifi|/usr/local/bin/wifi
+Bluetooth|bluetooth|/usr/local/bin/bluetooth
 SSH|key|/usr/local/bin/sshapp
 Settings|gear|/usr/local/bin/settings

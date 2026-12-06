@@ -217,10 +217,25 @@ static void edit(const char *file) {
             else kb_down(e.x, e.y);
             continue;
         }
-        if (e.type != EV_TAP) continue;
-        if (hit(back_btn, e.x, e.y)) { press_forget(); save_or_warn(name); return; }
-        if (hit(del_btn, e.x, e.y)) { press_forget(); text_len = 0; save_or_warn(name); return; }
-        int c = kb_tap(e.x, e.y);
+        int c = K_NONE;
+        if (e.type == EV_KEY_DOWN) {
+            if (e.key == K_ESC || ((e.mods & MOD_CTRL) && (e.key == 'q' || e.key == 'w'))) { save_or_warn(name); return; }
+            if ((e.mods & MOD_CTRL) && e.key == 's') {
+                if (save(name) == 0) { unsaved = 0; saved_at = time(0); }
+                continue;
+            }
+            if (e.key == K_TAB) {
+                for (int sp = 0; sp < 2 && text_len < MAXTEXT - 1; sp++) text_buf[text_len++] = ' ';
+                c = K_NONE;
+                goto redraw_note;
+            }
+            c = (e.mods & MOD_CTRL) ? K_NONE : e.key;
+        } else {
+            if (e.type != EV_TAP) continue;
+            if (hit(back_btn, e.x, e.y)) { press_forget(); save_or_warn(name); return; }
+            if (hit(del_btn, e.x, e.y)) { press_forget(); text_len = 0; save_or_warn(name); return; }
+            c = kb_tap(e.x, e.y);
+        }
         if (c == K_NONE) continue;
         if (c == K_BACK) {
             while (text_len > 0 && (text_buf[text_len - 1] & 0xC0) == 0x80) text_len--;
@@ -230,6 +245,7 @@ static void edit(const char *file) {
         } else if (c > 0 && text_len < MAXTEXT - 1) {
             text_buf[text_len++] = (char)c;
         }
+    redraw_note:
         text_buf[text_len] = 0;
         draw_text_area();
         refresh(0, area_top, W, area_h, WF_A2, 0, 0);

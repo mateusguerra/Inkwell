@@ -773,6 +773,18 @@ static void read_book(void) {
             for (int i = 0; i < m_nb; i++) if (hit(m_b[i], e.x, e.y)) press_on(m_b[i]);
             continue;
         }
+        if (e.type == EV_KEY_DOWN && !menu) {
+            if (e.key == K_ESC) { save_state(); return; }
+            if (e.key == K_LEFT || e.key == K_UP || e.key == K_PGUP) {
+                if (bk.part > 0) go(bk.page, bk.part - 1);
+                else if (bk.page > 0) go(bk.page - 1, -1);
+            } else if (e.key == K_RIGHT || e.key == K_DOWN || e.key == K_PGDN || e.key == ' ') {
+                if (bk.part < bk.nparts - 1) go(bk.page, bk.part + 1);
+                else if (bk.page < bk.pages - 1) go(bk.page + 1, 0);
+                else { toast("That's the end."); }
+            }
+            continue;
+        }
         if (e.type != EV_TAP) continue;
         if (!menu) {
             if (e.y < 150) { /* the menu */

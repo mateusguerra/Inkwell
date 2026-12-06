@@ -266,37 +266,43 @@ int main(int argc, char **argv) {
             else kb_down(e.x, e.y);
             continue;
         }
-        if (e.type != EV_TAP) continue;
-        if (hit(back_btn, e.x, e.y)) { press_forget(); break; }
-        if (busy && hit(stop_btn, e.x, e.y)) { press_off(); dprintf(llm_in, "S\n"); continue; }
-        if (hit(new_btn, e.x, e.y)) {
-            press_forget();
-            for (int i = 0; i < nmsgs; i++) free(msgs[i].text);
-            nmsgs = 0;
-            if (ready) dprintf(llm_in, "R\n");
-            draw_chat();
-            draw_header();
-            refresh(0, 0, W, CHAT_B, WF_GC16, 0, 0);
-            continue;
+        int c = K_NONE, len = strlen(input);
+        if (e.type == EV_KEY_DOWN) {
+            if (e.key == K_ESC) break;
+            c = (e.mods & MOD_CTRL) ? K_NONE : e.key;
+        } else {
+            if (e.type != EV_TAP) continue;
+            if (hit(back_btn, e.x, e.y)) { press_forget(); break; }
+            if (busy && hit(stop_btn, e.x, e.y)) { press_off(); dprintf(llm_in, "S\n"); continue; }
+            if (hit(new_btn, e.x, e.y)) {
+                press_forget();
+                for (int i = 0; i < nmsgs; i++) free(msgs[i].text);
+                nmsgs = 0;
+                if (ready) dprintf(llm_in, "R\n");
+                draw_chat();
+                draw_header();
+                refresh(0, 0, W, CHAT_B, WF_GC16, 0, 0);
+                continue;
+            }
+            if (hit(model_btn, e.x, e.y)) {
+                press_forget();
+                if (access(MODELS "smollm2-360m-q4_0.gguf", R_OK)) continue;
+                smart = !smart;
+                f = fopen(CONF, "w");
+                if (f) { fputs(smart ? "smart\n" : "quick\n", f); fclose(f); }
+                llm_stop();
+                llen = 0;
+                llm_start();
+                for (int i = 0; i < nmsgs; i++) free(msgs[i].text);
+                nmsgs = 0;
+                draw_header();
+                draw_chat();
+                draw_field(input);
+                refresh(0, 0, W, FIELD_Y2 + FIELD_H2 + 8, WF_GC16, 0, 0);
+                continue;
+            }
+            c = kb_tap(e.x, e.y);
         }
-        if (hit(model_btn, e.x, e.y)) {
-            press_forget();
-            if (access(MODELS "smollm2-360m-q4_0.gguf", R_OK)) continue;
-            smart = !smart;
-            f = fopen(CONF, "w");
-            if (f) { fputs(smart ? "smart\n" : "quick\n", f); fclose(f); }
-            llm_stop();
-            llen = 0;
-            llm_start();
-            for (int i = 0; i < nmsgs; i++) free(msgs[i].text);
-            nmsgs = 0;
-            draw_header();
-            draw_chat();
-            draw_field(input);
-            refresh(0, 0, W, FIELD_Y2 + FIELD_H2 + 8, WF_GC16, 0, 0);
-            continue;
-        }
-        int c = kb_tap(e.x, e.y), len = strlen(input);
         if (c == K_NONE) continue;
         if (c == K_ENTER) {
             if (!len || busy || !ready) continue;

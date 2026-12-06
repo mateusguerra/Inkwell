@@ -6,6 +6,8 @@
 #include "eink.h"
 #include "gfx.h"
 #include <math.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 
 #define SLEEP_LIGHT LIGHT_FILE("brightness")
@@ -112,6 +114,16 @@ static void sleep_now(void) {
         if (!ok && keys) wait_for_power();
     }
     if (light >= 0 && (f = fopen(SLEEP_LIGHT, "w"))) { fprintf(f, "%d\n", light); fclose(f); }
+    /* Ask bt-hid to reconnect paired keyboards after wake (non-blocking, best effort). */
+    {
+        int s = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
+        if (s >= 0) {
+            struct sockaddr_un addr = {.sun_family = AF_UNIX};
+            snprintf(addr.sun_path, sizeof addr.sun_path, "/run/own/bt.sock");
+            if (connect(s, (struct sockaddr *)&addr, sizeof addr) == 0) write(s, "RECONNECT\n", 10);
+            close(s);
+        }
+    }
     unsnap(&page);
     refresh_all();
     input_drain();
