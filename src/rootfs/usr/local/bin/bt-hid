@@ -45,15 +45,20 @@ def save_json(path, data):
 def ensure_uhid():
     if os.path.exists(UHID_DEV):
         return True, ""
-    if os.path.exists(UHID_KO):
+    kernel_release = os.uname().release
+    # This module is built for the PW4's Linux 4.1.15-lab126 kernel. Never
+    # offer it to the PW3's different kernel; let modprobe report that case.
+    if kernel_release == "4.1.15-lab126" and os.path.exists(UHID_KO):
         r = subprocess.run(["insmod", UHID_KO], capture_output=True, text=True)
         if r.returncode == 0 and os.path.exists(UHID_DEV):
             return True, ""
-        return False, f"insmod uhid.ko failed: {r.stderr.strip()}"
+        detail = r.stderr.strip() or r.stdout.strip() or f"exit status {r.returncode}"
+        return False, f"insmod uhid.ko failed on {kernel_release}: {detail}"
     r = subprocess.run(["modprobe", "uhid"], capture_output=True, text=True)
     if r.returncode == 0 and os.path.exists(UHID_DEV):
         return True, ""
-    return False, "/dev/uhid missing (uhid.ko not loaded)"
+    detail = r.stderr.strip() or r.stdout.strip() or f"exit status {r.returncode}"
+    return False, f"/dev/uhid missing on {kernel_release}; modprobe failed: {detail}"
 
 
 BT_PWR_PATHS = (

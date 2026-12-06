@@ -59,7 +59,7 @@ if [ -d downloads/bt/site-packages ]; then
     mkdir -p "$S/usr/lib/python3.12/site-packages"
     cp -R downloads/bt/site-packages/. "$S/usr/lib/python3.12/site-packages/"
 fi
-if [ -f downloads/bt/uhid.ko ]; then
+if [ -f downloads/bt/uhid.ko ] && [ ! -f "$S/usr/local/lib/modules/uhid.ko" ]; then
     mkdir -p "$S/usr/local/lib/modules"
     cp downloads/bt/uhid.ko "$S/usr/local/lib/modules/"
 fi
