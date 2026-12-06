@@ -45,12 +45,26 @@ static int bt_cmd(const char *cmd, char *out, int out_sz) {
     return 0;
 }
 
+static void read_bt_startup_error(char *dst, size_t dst_sz) {
+    FILE *f = fopen("/var/log/bt-hid.log", "r");
+    if (!f) return;
+    char line[256], last[256] = "";
+    while (fgets(line, sizeof line, f)) {
+        size_t n = strlen(line);
+        while (n && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = 0;
+        if (n) snprintf(last, sizeof last, "%s", line);
+    }
+    fclose(f);
+    if (last[0]) snprintf(dst, dst_sz, "service stopped: %.120s", last);
+}
+
 static void refresh_status(void) {
     char buf[8192];
     npaired = navail = 0;
     if (bt_cmd("STATUS", buf, sizeof buf) < 0) {
         snprintf(bt_state, sizeof bt_state, "unavailable");
         snprintf(bt_error, sizeof bt_error, "bt-hid service not running");
+        read_bt_startup_error(bt_error, sizeof bt_error);
         return;
     }
     char *p = buf;

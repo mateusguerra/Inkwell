@@ -73,11 +73,14 @@ bat_status() {
         udhcpc -i wlan0 -b -S -p /run/udhcpc.wlan0.pid
     fi
 
-    # Bluetooth HID (non-fatal: Inkwell continues booting if BT/uhid is unavailable).
-    if command -v bt-hid >/dev/null 2>&1; then
-        bt-hid daemon >/var/log/bt-hid.log 2>&1 &
-    fi
 ) &
+
+# Bluetooth HID is independent of networking. Start it outside the networking
+# subshell so a blocked Wi-Fi or DHCP command cannot prevent its control socket.
+if command -v bt-hid >/dev/null 2>&1; then
+    echo "=== $(date) starting bt-hid daemon" >>/var/log/bt-hid.log
+    bt-hid daemon >>/var/log/bt-hid.log 2>&1 &
+fi
 
 # The clock: once Wi-Fi has a route, set it from the network and save it to
 # the hardware clock (which keeps UTC), then again every six hours.
