@@ -7,11 +7,13 @@ and driver errors if the controller, Bumble, or /dev/uhid is unavailable.
 """
 import asyncio
 import json
+import logging
 import os
 import signal
 import struct
 import subprocess
 import sys
+import time
 
 STATE_DIR = "/mnt/us/linux/bt"
 CONFIG_PATH = os.path.join(STATE_DIR, "config.json")
@@ -102,7 +104,8 @@ def detect_hci_transport():
     # Kindle PW4 (rex): Broadcom BT chip on /dev/ttymxc2 powered by bt_pwr_ctrl.
     if os.path.exists("/dev/ttymxc2") and any(os.path.exists(p) for p in BT_PWR_PATHS):
         set_bt_power(True)
-        return "serial:/dev/ttymxc2,115200", ""
+        time.sleep(0.3)
+        return "serial:/dev/ttymxc2,115200,rtscts,delay", ""
     return None, "No Bluetooth controller (hci0 or ttymxc2) found"
 
 
@@ -198,14 +201,14 @@ class BtService:
 
         try:
             from bumble.device import Device
-            from bumble.transport import open_transport_or_link
+            from bumble.transport import open_transport
         except ImportError as e:
             self.state = "unavailable"
             self.error = f"Bumble Bluetooth stack not installed ({e})"
             return False
 
         try:
-            self.transport = await open_transport_or_link(transport_spec)
+            self.transport = await asyncio.wait_for(open_transport(transport_spec), timeout=10.0)
             self.device = Device.with_hci(
                 "Inkwell",
                 read_bt_mac(),
@@ -214,7 +217,7 @@ class BtService:
             )
             self.device.classic_enabled = True
             self.device.le_enabled = True
-            await self.device.power_on()
+            await asyncio.wait_for(self.device.power_on(), timeout=10.0)
             self.state = "idle"
             self.error = ""
             if self.config.get("auto_reconnect", True):
@@ -429,6 +432,7 @@ class BtService:
 
 
 async def run_daemon():
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     os.makedirs("/run/own", exist_ok=True)
     os.makedirs(STATE_DIR, exist_ok=True)
     if os.path.exists(SOCK_PATH):
@@ -437,7 +441,6 @@ async def run_daemon():
         f.write(str(os.getpid()))
 
     svc = BtService()
-    await svc.start_stack()
 
     async def client_cb(reader, writer):
         try:
@@ -451,6 +454,7 @@ async def run_daemon():
             writer.close()
 
     server = await asyncio.start_unix_server(client_cb, path=SOCK_PATH)
+    asyncio.create_task(svc.start_stack())
     stop_ev = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
