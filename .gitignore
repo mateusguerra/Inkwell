@@ -20,3 +20,4 @@ HANDOFF.md
 attic/
 inkwell-screens.png
 .DS_Store
+.venv
