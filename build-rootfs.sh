@@ -53,8 +53,16 @@ fi
 chmod 700 "$S/root" "$S/root/.ssh"
 chmod 1777 "$S/tmp"
 cp fonts/*.ttf "$S/usr/share/fonts/inkwell/"
-for p in home splash wifi settings notes sketch browser books sshapp dashboard quill quill-code inkllm tap; do cp out/$p "$S/usr/local/bin/"; done
+for p in home splash wifi bluetooth settings notes sketch browser books sshapp dashboard quill quill-code inkllm tap; do cp out/$p "$S/usr/local/bin/"; done
 cp out/triking "$S/usr/local/games/"
+if [ -d downloads/bt/site-packages ]; then
+    mkdir -p "$S/usr/lib/python3.12/site-packages"
+    cp -R downloads/bt/site-packages/. "$S/usr/lib/python3.12/site-packages/"
+fi
+if [ -f downloads/bt/uhid.ko ]; then
+    mkdir -p "$S/usr/local/lib/modules"
+    cp downloads/bt/uhid.ko "$S/usr/local/lib/modules/"
+fi
 cp "$S/usr/share/zoneinfo/$TZ_NAME" "$S/etc/localtime"
 echo "$TZ_NAME" > "$S/etc/timezone"
 ln -sf /usr/local/bin/kindle "$S/usr/bin/kindle"
