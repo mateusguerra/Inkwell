@@ -72,6 +72,11 @@ bat_status() {
         [ -f /mnt/us/linux/wifi.off ] && wpa_cli -p /run/wpa_supplicant -i wlan0 disconnect >/dev/null
         udhcpc -i wlan0 -b -S -p /run/udhcpc.wlan0.pid
     fi
+
+    # Bluetooth HID (non-fatal: Inkwell continues booting if BT/uhid is unavailable).
+    if command -v bt-hid >/dev/null 2>&1; then
+        bt-hid daemon >/var/log/bt-hid.log 2>&1 &
+    fi
 ) &
 
 # The clock: once Wi-Fi has a route, set it from the network and save it to
@@ -142,7 +147,7 @@ while :; do
 done
 
 splash "$(case $rc in 12) echo "powered off" ;; 10) echo "off to the Kindle UI" ;; *) echo "restarting" ;; esac)"
-for f in /run/dropbear.pid /run/wpa_supplicant.pid /run/udhcpc.wlan0.pid; do
+for f in /run/dropbear.pid /run/wpa_supplicant.pid /run/udhcpc.wlan0.pid /run/own/bt-hid.pid; do
     [ -f $f ] && kill "$(cat $f)" 2>/dev/null
 done
 killall udhcpd 2>/dev/null

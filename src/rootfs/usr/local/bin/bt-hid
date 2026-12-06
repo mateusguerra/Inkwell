@@ -1,0 +1,458 @@
+#!/usr/bin/env python3
+"""bt-hid: Inkwell Bluetooth HID daemon and control interface.
+
+Integrates kindle-hid-passthrough / Bumble userspace Bluetooth HID with /dev/uhid
+for the Kindle Paperwhite 4 (PW4). Never simulates devices; reports real hardware
+and driver errors if the controller, Bumble, or /dev/uhid is unavailable.
+"""
+import asyncio
+import json
+import os
+import signal
+import struct
+import subprocess
+import sys
+
+STATE_DIR = "/mnt/us/linux/bt"
+CONFIG_PATH = os.path.join(STATE_DIR, "config.json")
+DEVICES_PATH = os.path.join(STATE_DIR, "devices.json")
+SOCK_PATH = "/run/own/bt.sock"
+PID_PATH = "/run/own/bt-hid.pid"
+UHID_DEV = "/dev/uhid"
+UHID_KO = "/usr/local/lib/modules/uhid.ko"
+
+
+def load_json(path, default):
+    try:
+        with open(path, "r") as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+
+def save_json(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".new"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def ensure_uhid():
+    if os.path.exists(UHID_DEV):
+        return True, ""
+    if os.path.exists(UHID_KO):
+        r = subprocess.run(["insmod", UHID_KO], capture_output=True, text=True)
+        if r.returncode == 0 and os.path.exists(UHID_DEV):
+            return True, ""
+        return False, f"insmod uhid.ko failed: {r.stderr.strip()}"
+    r = subprocess.run(["modprobe", "uhid"], capture_output=True, text=True)
+    if r.returncode == 0 and os.path.exists(UHID_DEV):
+        return True, ""
+    return False, "/dev/uhid missing (uhid.ko not loaded)"
+
+
+def detect_hci_transport():
+    """Find an available HCI transport for Bumble / kindle-hid-passthrough."""
+    env_t = os.environ.get("INKWELL_BT_TRANSPORT", "").strip()
+    if env_t:
+        return env_t, ""
+    if os.path.isdir("/sys/class/bluetooth/hci0"):
+        return "hci-socket:0", ""
+    # Check if kindle-hid-passthrough config specifies a serial/HCI transport.
+    for p in ("/etc/kindle-hid-passthrough.conf", "/mnt/us/linux/bt/transport"):
+        if os.path.isfile(p):
+            try:
+                val = open(p).read().strip()
+                if val:
+                    return val, ""
+            except OSError:
+                pass
+    return None, "No Bluetooth controller (hci0) found"
+
+
+# Standard Linux <linux/uhid.h> constants (ARMv7/LE).
+UHID_DESTROY = 1
+UHID_INPUT2 = 12
+UHID_CREATE2 = 11
+BUS_BLUETOOTH = 0x05
+
+
+class UhidDevice:
+    """Minimal /dev/uhid writer for forwarding HID reports to Linux evdev."""
+
+    def __init__(self, name, report_desc):
+        self.fd = os.open(UHID_DEV, os.O_RDWR | os.O_NONBLOCK)
+        # struct uhid_create2_req: name[128], phys[64], uniq[64], rd_size(H), bus(H),
+        # vendor(I), product(I), version(I), country(I), rd_data[4096]
+        rd = report_desc[:4096]
+        req = struct.pack(
+            "<I128s64s64sHHIIII4096s",
+            UHID_CREATE2,
+            name.encode("utf-8", "replace")[:127],
+            b"bt-hid",
+            b"",
+            len(rd),
+            BUS_BLUETOOTH,
+            0x0000,
+            0x0000,
+            0,
+            0,
+            rd,
+        )
+        os.write(self.fd, req)
+
+    def send_report(self, data):
+        if self.fd is None:
+            return
+        payload = bytes(data[:4096])
+        req = struct.pack("<IH4096s", UHID_INPUT2, len(payload), payload)
+        os.write(self.fd, req)
+
+    def close(self):
+        if self.fd is not None:
+            try:
+                os.write(self.fd, struct.pack("<I", UHID_DESTROY))
+            except OSError:
+                pass
+            try:
+                os.close(self.fd)
+            except OSError:
+                pass
+            self.fd = None
+
+
+# Fallback boot keyboard HID report descriptor if a device lacks a readable Report Map.
+BOOT_KBD_DESC = bytes([
+    0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x05, 0x07, 0x19, 0xE0, 0x29, 0xE7,
+    0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x08, 0x81, 0x02, 0x95, 0x01,
+    0x75, 0x08, 0x81, 0x01, 0x95, 0x06, 0x75, 0x08, 0x15, 0x00, 0x25, 0x65,
+    0x05, 0x07, 0x19, 0x00, 0x29, 0x65, 0x81, 0x00, 0xC0,
+])
+
+
+class BtService:
+    def __init__(self):
+        self.config = load_json(CONFIG_PATH, {"enabled": True, "auto_reconnect": True})
+        self.devices = load_json(DEVICES_PATH, {})
+        self.state = "disabled" if not self.config.get("enabled", True) else "idle"
+        self.error = ""
+        self.available = {}  # addr -> {"name": str, "rssi": int}
+        self.connected = {}  # addr -> UhidDevice
+        self.backend = None
+        self.device = None
+        self.transport = None
+
+    async def start_stack(self):
+        if not self.config.get("enabled", True):
+            self.state = "disabled"
+            self.error = ""
+            return False
+
+        ok, err = ensure_uhid()
+        if not ok:
+            self.state = "unavailable"
+            self.error = err
+            return False
+
+        transport_spec, err = detect_hci_transport()
+        if not transport_spec:
+            self.state = "unavailable"
+            self.error = err
+            return False
+
+        try:
+            from bumble.device import Device
+            from bumble.transport import open_transport_or_link
+        except ImportError as e:
+            self.state = "unavailable"
+            self.error = f"Bumble Bluetooth stack not installed ({e})"
+            return False
+
+        try:
+            self.transport = await open_transport_or_link(transport_spec)
+            self.device = Device.with_hci(
+                "Inkwell",
+                "F0:F1:F2:F3:F4:F5",
+                self.transport.source,
+                self.transport.sink,
+            )
+            self.device.classic_enabled = True
+            self.device.le_enabled = True
+            await self.device.power_on()
+            self.state = "idle"
+            self.error = ""
+            if self.config.get("auto_reconnect", True):
+                asyncio.create_task(self.reconnect_all())
+            return True
+        except Exception as e:
+            self.state = "unavailable"
+            self.error = f"BT init failed: {e}"
+            await self.stop_stack(keep_state=True)
+            return False
+
+    async def stop_stack(self, keep_state=False):
+        for uh in list(self.connected.values()):
+            uh.close()
+        self.connected.clear()
+        if self.device is not None:
+            try:
+                await self.device.power_off()
+            except Exception:
+                pass
+            self.device = None
+        if self.transport is not None:
+            try:
+                await self.transport.close()
+            except Exception:
+                pass
+            self.transport = None
+        if not keep_state:
+            self.state = "disabled"
+            self.error = ""
+
+    async def scan(self, duration=15.0):
+        if self.device is None:
+            return False, self.error or "Bluetooth is not active"
+        self.state = "scanning"
+        self.available.clear()
+        try:
+            def on_adv(adv):
+                addr = str(adv.address)
+                name = adv.data.get(0x09) or adv.data.get(0x08) or ""
+                if isinstance(name, bytes):
+                    name = name.decode("utf-8", "replace")
+                self.available[addr] = {
+                    "name": name or addr,
+                    "rssi": getattr(adv, "rssi", 0),
+                }
+
+            self.device.on("advertisement", on_adv)
+            await self.device.start_scanning()
+            await asyncio.sleep(duration)
+            await self.device.stop_scanning()
+            self.state = "connected" if self.connected else "idle"
+            return True, ""
+        except Exception as e:
+            self.state = "connected" if self.connected else "idle"
+            return False, str(e)
+
+    async def _attach_hid(self, conn, addr, name):
+        """Discover BLE HOGP HID service (0x1812) and forward reports to /dev/uhid."""
+        from bumble.gatt_client import Client
+        from bumble.core import UUID
+
+        client = Client(conn)
+        await client.discover_services([UUID.from_16_bit(0x1812)])
+        hid_services = client.get_services_by_uuid(UUID.from_16_bit(0x1812))
+        if not hid_services:
+            raise RuntimeError("No HID service (0x1812) on device")
+        svc = hid_services[0]
+        await svc.discover_characteristics()
+
+        report_desc = BOOT_KBD_DESC
+        maps = svc.get_characteristics_by_uuid(UUID.from_16_bit(0x2A4B))
+        if maps:
+            try:
+                report_desc = await maps[0].read_value()
+            except Exception:
+                pass
+
+        uhid = UhidDevice(name, report_desc)
+        reports = svc.get_characteristics_by_uuid(UUID.from_16_bit(0x2A4D))
+        for ch in reports:
+            try:
+                await ch.subscribe(lambda val, u=uhid: u.send_report(val))
+            except Exception:
+                pass
+        return uhid
+
+    async def connect_addr(self, addr, pair=False):
+        if self.device is None:
+            return False, self.error or "Bluetooth is not active"
+        prev = self.state
+        self.state = "connecting"
+        try:
+            conn = await self.device.connect(addr)
+            if pair:
+                await conn.pair()
+            name = self.available.get(addr, {}).get("name") or self.devices.get(addr, {}).get("name") or addr
+            uhid = await self._attach_hid(conn, addr, name)
+            self.connected[addr] = uhid
+            conn.on("disconnection", lambda _r, a=addr: self._on_disconnect(a))
+            if addr not in self.devices:
+                self.devices[addr] = {"name": name, "auto_reconnect": True}
+            else:
+                self.devices[addr]["name"] = name
+            save_json(DEVICES_PATH, self.devices)
+            self.state = "connected"
+            self.error = ""
+            return True, ""
+        except Exception as e:
+            self.state = "connected" if self.connected else prev
+            if self.state == "connecting":
+                self.state = "idle"
+            return False, str(e)
+
+    def _on_disconnect(self, addr):
+        uh = self.connected.pop(addr, None)
+        if uh is not None:
+            uh.close()
+        self.state = "connected" if self.connected else ("disabled" if not self.config.get("enabled", True) else "idle")
+
+    async def disconnect_addr(self, addr):
+        uh = self.connected.pop(addr, None)
+        if uh is not None:
+            uh.close()
+        if self.device is not None:
+            try:
+                for conn in list(getattr(self.device, "connections", {}).values()):
+                    if str(conn.peer_address) == addr:
+                        await conn.disconnect()
+            except Exception:
+                pass
+        self.state = "connected" if self.connected else ("disabled" if not self.config.get("enabled", True) else "idle")
+        return True, ""
+
+    async def reconnect_all(self):
+        if self.device is None or not self.config.get("auto_reconnect", True):
+            return
+        for addr, info in list(self.devices.items()):
+            if info.get("auto_reconnect", True) and addr not in self.connected:
+                await self.connect_addr(addr, pair=False)
+
+    def format_status(self):
+        lines = [
+            f"STATE {self.state} {1 if self.config.get('auto_reconnect', True) else 0} {self.error}"
+        ]
+        for addr, info in self.devices.items():
+            name = info.get("name", addr).replace("\t", " ").replace("\n", " ")
+            conn = 1 if addr in self.connected else 0
+            auto = 1 if info.get("auto_reconnect", True) else 0
+            lines.append(f"PAIRED {addr}\t{name}\t{conn}\t{auto}")
+        for addr, info in self.available.items():
+            if addr in self.devices:
+                continue
+            name = info.get("name", addr).replace("\t", " ").replace("\n", " ")
+            rssi = info.get("rssi", 0)
+            lines.append(f"AVAIL {addr}\t{name}\t{rssi}")
+        lines.append("END")
+        return "\n".join(lines) + "\n"
+
+    async def handle_cmd(self, line):
+        parts = line.strip().split()
+        if not parts:
+            return "ERR empty command\n"
+        cmd = parts[0].upper()
+        if cmd == "STATUS":
+            return self.format_status()
+        if cmd == "ENABLE":
+            self.config["enabled"] = True
+            save_json(CONFIG_PATH, self.config)
+            ok = await self.start_stack()
+            return "OK\n" if ok else f"ERR {self.error}\n"
+        if cmd == "DISABLE":
+            self.config["enabled"] = False
+            save_json(CONFIG_PATH, self.config)
+            await self.stop_stack()
+            return "OK\n"
+        if cmd == "SCAN":
+            if self.state == "scanning":
+                return "OK\n"
+            asyncio.create_task(self.scan())
+            return "OK\n" if self.device is not None else f"ERR {self.error or 'Bluetooth unavailable'}\n"
+        if cmd == "PAIR" and len(parts) >= 2:
+            ok, err = await self.connect_addr(parts[1], pair=True)
+            return "OK\n" if ok else f"ERR {err}\n"
+        if cmd == "CONNECT" and len(parts) >= 2:
+            ok, err = await self.connect_addr(parts[1], pair=False)
+            return "OK\n" if ok else f"ERR {err}\n"
+        if cmd == "DISCONNECT" and len(parts) >= 2:
+            ok, err = await self.disconnect_addr(parts[1])
+            return "OK\n" if ok else f"ERR {err}\n"
+        if cmd == "FORGET" and len(parts) >= 2:
+            addr = parts[1]
+            await self.disconnect_addr(addr)
+            self.devices.pop(addr, None)
+            save_json(DEVICES_PATH, self.devices)
+            return "OK\n"
+        if cmd == "AUTORECONNECT" and len(parts) >= 3:
+            addr = parts[1]
+            if addr in self.devices:
+                self.devices[addr]["auto_reconnect"] = parts[2] == "1"
+                save_json(DEVICES_PATH, self.devices)
+            return "OK\n"
+        if cmd == "GLOBAL_AUTORECONNECT" and len(parts) >= 2:
+            self.config["auto_reconnect"] = parts[1] == "1"
+            save_json(CONFIG_PATH, self.config)
+            return "OK\n"
+        if cmd == "RECONNECT":
+            asyncio.create_task(self.reconnect_all())
+            return "OK\n"
+        return "ERR unknown command\n"
+
+
+async def run_daemon():
+    os.makedirs("/run/own", exist_ok=True)
+    os.makedirs(STATE_DIR, exist_ok=True)
+    if os.path.exists(SOCK_PATH):
+        os.unlink(SOCK_PATH)
+    with open(PID_PATH, "w") as f:
+        f.write(str(os.getpid()))
+
+    svc = BtService()
+    await svc.start_stack()
+
+    async def client_cb(reader, writer):
+        try:
+            data = await asyncio.wait_for(reader.readline(), timeout=5.0)
+            resp = await svc.handle_cmd(data.decode("utf-8", "replace"))
+            writer.write(resp.encode("utf-8"))
+            await writer.drain()
+        except Exception:
+            pass
+        finally:
+            writer.close()
+
+    server = await asyncio.start_unix_server(client_cb, path=SOCK_PATH)
+    stop_ev = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            loop.add_signal_handler(sig, stop_ev.set)
+        except NotImplementedError:
+            pass
+
+    await stop_ev.wait()
+    server.close()
+    await svc.stop_stack()
+    if os.path.exists(SOCK_PATH):
+        os.unlink(SOCK_PATH)
+
+
+def send_cli(cmd):
+    import socket
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(5.0)
+    s.connect(SOCK_PATH)
+    s.sendall((cmd.strip() + "\n").encode("utf-8"))
+    chunks = []
+    while True:
+        b = s.recv(4096)
+        if not b:
+            break
+        chunks.append(b)
+    s.close()
+    sys.stdout.write(b"".join(chunks).decode("utf-8", "replace"))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) >= 2 and sys.argv[1] == "daemon":
+        asyncio.run(run_daemon())
+    elif len(sys.argv) >= 2:
+        send_cli(" ".join(sys.argv[1:]))
+    else:
+        print("usage: bt-hid daemon | bt-hid <STATUS|ENABLE|DISABLE|SCAN|PAIR addr|CONNECT addr|DISCONNECT addr|FORGET addr|RECONNECT>")
+        sys.exit(1)
