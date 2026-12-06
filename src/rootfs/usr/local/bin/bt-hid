@@ -54,6 +54,36 @@ def ensure_uhid():
     return False, "/dev/uhid missing (uhid.ko not loaded)"
 
 
+BT_PWR_PATHS = (
+    "/sys/devices/soc0/bt_pwr_ctrl/btenable",
+    "/proc/bluetooth/btenable",
+)
+
+
+def set_bt_power(on):
+    for p in BT_PWR_PATHS:
+        if os.path.exists(p):
+            try:
+                with open(p, "w") as f:
+                    f.write("1\n" if on else "0\n")
+                return True
+            except OSError:
+                pass
+    return False
+
+
+def read_bt_mac():
+    try:
+        raw = open("/proc/bt_mac_addr").read().strip()
+        if len(raw) == 12 and all(c in "0123456789abcdefABCDEF" for c in raw):
+            return ":".join(raw[i:i + 2] for i in range(0, 12, 2)).upper()
+        if ":" in raw:
+            return raw.upper()
+    except OSError:
+        pass
+    return "F0:F1:F2:F3:F4:F5"
+
+
 def detect_hci_transport():
     """Find an available HCI transport for Bumble / kindle-hid-passthrough."""
     env_t = os.environ.get("INKWELL_BT_TRANSPORT", "").strip()
@@ -61,7 +91,6 @@ def detect_hci_transport():
         return env_t, ""
     if os.path.isdir("/sys/class/bluetooth/hci0"):
         return "hci-socket:0", ""
-    # Check if kindle-hid-passthrough config specifies a serial/HCI transport.
     for p in ("/etc/kindle-hid-passthrough.conf", "/mnt/us/linux/bt/transport"):
         if os.path.isfile(p):
             try:
@@ -70,7 +99,11 @@ def detect_hci_transport():
                     return val, ""
             except OSError:
                 pass
-    return None, "No Bluetooth controller (hci0) found"
+    # Kindle PW4 (rex): Broadcom BT chip on /dev/ttymxc2 powered by bt_pwr_ctrl.
+    if os.path.exists("/dev/ttymxc2") and any(os.path.exists(p) for p in BT_PWR_PATHS):
+        set_bt_power(True)
+        return "serial:/dev/ttymxc2,115200", ""
+    return None, "No Bluetooth controller (hci0 or ttymxc2) found"
 
 
 # Standard Linux <linux/uhid.h> constants (ARMv7/LE).
@@ -175,7 +208,7 @@ class BtService:
             self.transport = await open_transport_or_link(transport_spec)
             self.device = Device.with_hci(
                 "Inkwell",
-                "F0:F1:F2:F3:F4:F5",
+                read_bt_mac(),
                 self.transport.source,
                 self.transport.sink,
             )
@@ -209,6 +242,7 @@ class BtService:
             except Exception:
                 pass
             self.transport = None
+        set_bt_power(False)
         if not keep_state:
             self.state = "disabled"
             self.error = ""
