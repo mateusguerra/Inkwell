@@ -292,7 +292,7 @@ typedef struct { stbtt_fontinfo info; const char *file; int loaded; } font;
 
 /* The Inkwell type set. Inter for the interface, Cormorant Garamond for
  * display, Caveat for handwriting, JetBrains Mono for editing and the
- * terminal, and DejaVu Sans for the chess pieces. */
+ * terminal. */
 static font f_ui = {.file = "Inter-Regular.ttf"};
 static font f_ui_bold = {.file = "Inter-SemiBold.ttf"};
 static font f_heavy = {.file = "Inter-ExtraBold.ttf"};
@@ -301,7 +301,6 @@ static font f_serif_bold = {.file = "Cormorant-Bold.ttf"};
 static font f_serif_italic = {.file = "Cormorant-Italic.ttf"};
 static font f_hand = {.file = "Caveat-Medium.ttf"};
 static font f_mono = {.file = "JetBrainsMono-Regular.ttf"};
-static font f_chess = {.file = "DejaVuSans-Chess.ttf"}; /* only the twelve chess symbols */
 #ifndef FONT_DIR /* a host build can point this at fonts/ to draw screens off the device */
 #define FONT_DIR "/usr/share/fonts/inkwell/"
 #endif

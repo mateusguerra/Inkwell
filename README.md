@@ -4,16 +4,11 @@ Featured on Hackaday: [It's Alpine Linux, On A Kindle Paperwhite 3](https://hack
 
 Inkwell is a small Linux system of its own for the jailbroken Kindle Paperwhite 3 and Paperwhite 4. Amazon's bootloader and kernel still start the device, and everything after that is replaced: the home screen, the apps, Wi-Fi, USB networking and SSH all come from an Alpine Linux userspace built for the e-ink panel.
 
-It has a chatbot called Quill that runs a language model on the Kindle itself with no internet, and in the terminal Quill writes and runs code. It reads EPUB and PDF books, keeps arXiv papers for reading offline, and plays Doom, chess and the first version of Minecraft. It also has a reading web browser, notes, a sketchpad and a falling-block game called TriKing. You install it by copying one folder to the Kindle and tapping one item in the library, and one more tap brings the normal Kindle back.
+It reads EPUB and PDF books, and includes Quill, a browser, notes, a sketchpad, a terminal, Wi-Fi, SSH and settings. Quill runs a language model on the Kindle itself and can write and run code in the terminal. You install it by copying one folder to the Kindle and tapping one item in the library, and one more tap brings the normal Kindle back.
 
-<p align="center"><img src="docs/images/home.png" width="380" alt="The Inkwell home screen with a serif clock, thirteen app icons and a frontlight slider"></p>
+<p align="center"><img src="docs/images/home.png" width="380" alt="The Inkwell home screen with a serif clock, app icons and a frontlight slider"></p>
 
 These clips are from a real Kindle Paperwhite 3. Some are sped up, and each caption says by how much.
-
-| Quill | Doom | Minecraft |
-| :---: | :---: | :---: |
-| <img src="docs/clips/quill.gif" width="260" alt="Quill writing an answer to who are you, word by word"> | <img src="docs/clips/doom.gif" width="260" alt="Doom being played with the on-screen d-pad and Fire button"> | <img src="docs/clips/minecraft.gif" width="260" alt="Walking and building in Minecraft on the e-ink screen"> |
-| An AI chatbot that runs offline (4x speed) | The shareware episode with touch controls (1.25x) | rd-132211, dithered for e-ink (1.15x) |
 
 | Waking up | Browser | Sketch |
 | :---: | :---: | :---: |
@@ -25,13 +20,7 @@ These clips are from a real Kindle Paperwhite 3. Some are sped up, and each capt
 - **Quill** is a chatbot that runs SmolLM2 through llama.cpp on the Kindle's own processor. It writes its answer word by word at about 1.7 words per second with the quick model, and a slower smart model can be added. Nothing leaves the device.
 - **Books** reads EPUB, PDF, MOBI, FB2 and text files from the `documents` folder through MuPDF. Books reflow to eight font sizes, and PDFs are shown with their margins trimmed, or in a Columns mode that cuts a two-column paper into strips the width of the screen. You tap the right of the page to go on and the left to go back. The top opens a page slider, the table of contents and bookmarks, and every book reopens on the page where you left it.
 - **Comics.** Books also opens CBZ and CBT comics. They open in a Panels view: each page is shown whole, then panel by panel, each zoomed to fill the screen, in reading order. Inkwell finds the panels itself from the gutters between them, white or black. **Whole page** in the menu turns it off for that comic, and greys are dithered so shading doesn't come out in bands.
-- **Dashboard** is a page to leave on: a clock, the weather now and for the next days, your calendars, and lines and buttons from a small server on your computer, such as its load or a button that locks its screen. While it is open the Kindle doesn't go to sleep by itself, so it keeps itself up to date. It can also be the sleep screen. [The Dashboard](#the-dashboard) explains how to set it up.
-- **arXiv** fetches a paper by its number, such as `1706.03762`, and shows its title, authors and abstract. **Save offline** downloads the PDF to the `arxiv` folder and opens it in Books, and saved papers stay listed for reading without Wi-Fi.
-- **Doom** is the original shareware episode. The game is drawn into the top of the screen, dithered to black and white so each frame can use the fastest refresh, and played with an on-screen d-pad, Fire and Use buttons.
-- **Minecraft** is rd-132211, the first version of Minecraft from 2009, through [rdgeneric](https://github.com/pragyaangaur/Can-It-Run-Minecraft). You can walk, dig and place blocks.
-- **TriKing** is a falling-block game where every piece has three cells. You tap the board to rotate, drag to move and flick down to drop.
 - **Browser** fetches a page, keeps the headings, paragraphs and links, and lays them out as pages you turn. It searches with Bing.
-- **Chess** plays against Inkwell's own engine, a small alpha-beta search written for this processor. Easy answers at once, Medium thinks for up to two seconds and Hard for up to six. You can play either colour and take moves back, and the game is saved to the `chess` folder, so you can carry on later.
 - **Terminal** runs a shell on the Kindle with an extra row of keys for Esc, Tab, Ctrl and the arrows. It handles full-screen programs such as `vi` and `top`, and `ssh` connects to the computer on the other end of the USB cable. Hiding the keyboard shows the whole screen. Python 3 is installed, and `inkfetch` prints a system card with a Mandelbrot set that the Kindle works out itself.
 - **Quill in the terminal.** Typing `quill` there starts a coding assistant. You ask for a program in plain words, `/run` runs the code from the last answer with Python or `sh`, `/fix` sends its error back for a corrected version, `/save` writes it to a file and `/read` shows Quill one of your files. `quill --run "question"` answers once and runs the code straight away. It uses Qwen2.5 Coder 0.5B when that model is installed, which writes about half a word per second, so a short program takes a few minutes.
 - **Notes** saves plain text files to the `notes` folder on the Kindle's drive, so you can read them on a computer.
@@ -42,17 +31,14 @@ These clips are from a real Kindle Paperwhite 3. Some are sped up, and each capt
 
 The home screen also has a clock, the date, the battery and a frontlight slider. To move an app, drag it onto another place. The Kindle sleeps after 15 minutes without a touch in any app, or when you press the power button on the home screen or in Books, and it shows a night sky while it sleeps. When it wakes, the app is just as you left it. With Wi-Fi on, the clock sets itself from the network.
 
-| Books | arXiv | PDF in Columns mode |
+| Books | PDF in Columns mode | Terminal |
 | :---: | :---: | :---: |
-| <img src="docs/images/books.png" width="250" alt="A page of Alice in Wonderland in Books"> | <img src="docs/images/arxiv.png" width="250" alt="The arXiv page for Attention Is All You Need with its abstract and a Save offline button"> | <img src="docs/images/pdf-columns.png" width="250" alt="A paper's introduction zoomed to the full width of the screen"> |
+| <img src="docs/images/books.png" width="250" alt="A page of Alice in Wonderland in Books"> | <img src="docs/images/pdf-columns.png" width="250" alt="A paper's introduction zoomed to the full width of the screen"> | <img src="docs/images/terminal.png" width="250" alt="The terminal running top, with the extra keys above the keyboard"> |
 
-| Chess | Terminal | Settings |
+| Notes | Sleep screen | Settings |
 | :---: | :---: | :---: |
-| <img src="docs/images/chess.png" width="250" alt="A chess game in the opening, with Inkwell having played Nc6"> | <img src="docs/images/terminal.png" width="250" alt="The terminal running top, with the extra keys above the keyboard"> | <img src="docs/images/settings.png" width="250" alt="Settings with a graph of the battery over the last day"> |
+| <img src="docs/images/notes.png" width="250" alt="A note being typed with the keyboard"> | <img src="docs/images/sleep.png" width="250" alt="A crescent moon over hills with the words Inkwell is asleep"> | <img src="docs/images/settings.png" width="250" alt="Settings with a graph of the battery over the last day"> |
 
-| Quill | TriKing | Sleep screen | Notes | inkfetch |
-| :---: | :---: | :---: | :---: | :---: |
-| <img src="docs/images/quill.png" width="150" alt="Quill answering a question about asteroids"> | <img src="docs/images/triking.png" width="150" alt="TriKing, a falling-block game with three-cell pieces"> | <img src="docs/images/sleep.png" width="150" alt="A crescent moon over hills with the words Inkwell is asleep"> | <img src="docs/images/notes.png" width="150" alt="A note being typed with the keyboard"> | <img src="docs/images/inkfetch.png" width="150" alt="inkfetch in the terminal, a system card above a Mandelbrot set drawn in text"> |
 
 ## Install
 
@@ -68,9 +54,9 @@ The Kindle reboots, shows the Inkwell splash for a moment and opens the home scr
 
 ## Use
 
-Tap an app to open it, and tap the round arrow in the top left corner to go back. In Quill and the three games the power button also goes back to the home screen. On the home screen the power button puts the Kindle to sleep, and pressing it again wakes it.
+Tap an app to open it, and tap the round arrow in the top left corner to go back. In Quill the power button also goes back to the home screen. On the home screen the power button puts the Kindle to sleep, and pressing it again wakes it.
 
-**Wi-Fi.** Open Wi-Fi, tap **Scan**, tap your network and type its password. Inkwell remembers it in `linux/wifi.conf` and joins it at every boot. Wi-Fi is needed for the browser, arXiv, `getmodel` and setting the clock.
+**Wi-Fi.** Open Wi-Fi, tap **Scan**, tap your network and type its password. Inkwell remembers it in `linux/wifi.conf` and joins it at every boot. Wi-Fi is needed for the browser, `getmodel` and setting the clock.
 
 **The smart model.** Quill comes with the quick model (135 million parameters). The smart model, SmolLM2 360M, knows more and writes about 0.7 words per second. With Wi-Fi on, open Terminal and type `getmodel smart`. It downloads the model from [Hugging Face](https://huggingface.co/bartowski/SmolLM2-360M-Instruct-GGUF) (220 MB), checks it and puts it in `linux/models`, and the **quick** button in Quill then switches between the two. The first chat with each model takes a little longer while Quill prepares it.
 
@@ -82,19 +68,7 @@ Tap an app to open it, and tap the round arrow in the top left corner to go back
 
 **SSH to your computer.** On a Mac, turn on Remote Login in System Settings, under General and then Sharing. In the Terminal app, `ssh yourname@192.168.15.201` then connects to the Mac over the USB cable. The address is the one Inkwell hands the computer, and Linux computers work the same way with their SSH server running.
 
-**Your files.** Notes are in `notes`, sketches are in `sketches`, arXiv papers are in `arxiv`, chess games are in `chess` and Doom saves are in `doom` on the Kindle's drive. While Inkwell runs, the USB port is a network link, so to reach the drive you open the normal Kindle UI once (below) and plug in the cable. With SSH over Wi-Fi on, `scp -P 2022 book.epub root@<address>:/mnt/us/documents/` copies a file to the drive without leaving Inkwell.
-
-## The Dashboard
-
-The Dashboard reads its settings from `linux/dashboard.conf` on the Kindle's drive. The release has `linux/dashboard.conf.example` next to it: copy it to `dashboard.conf` and fill in what you want. Anything left out is just not shown.
-
-- **Calendars.** `ics = ` and the calendar's secret address in iCal format, one line per calendar. Google Calendar has it in the calendar's settings as "Secret address in iCal format". Repeating events, moved and cancelled ones, all-day events and time zones are handled. `days = 3` sets how many days are shown.
-- **Weather.** `latitude`, `longitude` and `place` (just the name shown). It comes from [Open-Meteo](https://open-meteo.com), which needs no account. `units = imperial` gives Fahrenheit and mph.
-- **Your computer.** Run `python3 tools/dashboard-server.py` from this repository on your computer. It prints a `server =` and a `token =` line to put in `dashboard.conf`. The Kindle then shows the lines its `info()` returns and a button for each entry in its `ACTIONS`, which run a command on the computer when tapped. It comes with no buttons, and commented examples show how to add some. It needs only Python 3, and every request must carry the token, which it keeps in `~/.config/inkwell/dashboard-token`. The token travels unencrypted, so keep it to a network you trust. The script's comments describe the two requests, if you'd rather write your own server.
-- **Turning it.** The round arrow at the top turns the page for a Kindle lying on its side on a stand: upright, then turned a quarter to the left, then to the right. Lying down, the clock, weather and forecast take the left half and the calendar and your computer the right. The Paperwhite 3 and 4 have no accelerometer, so it doesn't turn by itself, and the choice is remembered in `linux/dashboard.rotation`.
-- **Sleep screen.** `sleep_screen = yes` shows the Dashboard instead of the night sky while the Kindle sleeps, as it was last fetched, with the weekday in place of the clock.
-
-Everything is fetched again every `refresh_minutes` (15 by default) while the Kindle is awake, and tapping the line at the bottom fetches it now. The Kindle needs Wi-Fi for all of it. Leaving the Dashboard open keeps the Kindle from suspending, which uses noticeably more battery than sleeping, so keep it on the charger if it stays up for days.
+**Your files.** Notes are in `notes` and sketches are in `sketches` on the Kindle's drive. While Inkwell runs, the USB port is a network link, so to reach the drive you open the normal Kindle UI once (below) and plug in the cable. With SSH over Wi-Fi on, `scp -P 2022 book.epub root@<address>:/mnt/us/documents/` copies a file to the drive without leaving Inkwell.
 
 ## Going back to the normal Kindle
 
@@ -182,8 +156,8 @@ Quill's model runs in `inkllm`, a small program around llama.cpp that Quill talk
 
   | Waveform | Time | Use |
   | --- | --- | --- |
-  | A2 | 190 ms | black and white only: typing, Doom, Minecraft |
-  | DU | 380 ms | TriKing |
+  | A2 | 190 ms | black and white only: typing |
+  | DU | 380 ms | partial updates |
   | GC16, GL16 | 660 ms | page changes with grey |
 
 - **A2 and grey.** The panel keeps the top four bits of each pixel, so it stores 16 levels. A2 only moves pixels between black and white and leaves a pixel that starts at a grey level alone. Quill's message box was `0xEC`, which is level 14, so typed letters stayed invisible until typing paused and a slower refresh ran. `0xF0` is level 15, which A2 treats as white, and the terminal draws its text without anti-aliasing for the same reason.
@@ -222,27 +196,24 @@ tools/fetch.sh
 ./build-rootfs.sh
 ```
 
-`tools/fetch.sh` downloads the Alpine minirootfs and packages, a sysroot made from Alpine's musl and libc++ packages, llama.cpp v0.7.0, the shareware Doom WAD and the three models into `downloads/`. `./build-rootfs.sh` compiles everything and writes `out/alpine.img`, and `tools/release.sh 1.1.0` builds the release zip in `dist/`. Set `TZ_NAME` to change the image's default time zone. If `keys/` holds a key from `./ssh.sh`, the image you build includes it.
+`tools/fetch.sh` downloads the Alpine minirootfs and packages, a sysroot made from Alpine's musl and libc++ packages, llama.cpp v0.7.0 and the three models into `downloads/`. `./build-rootfs.sh` compiles everything and writes `out/alpine.img`, and `tools/release.sh 1.1.0` builds the release zip in `dist/`. Set `TZ_NAME` to change the image's default time zone. If `keys/` holds a key from `./ssh.sh`, the image you build includes it.
 
 | Path | What it holds |
 | --- | --- |
 | `src/ui/` | The home screen, the apps and the shared e-ink, drawing and UI headers |
 | `src/chat/` | Quill and `inkllm`, the llama.cpp runner |
-| `src/doom/` | doomgeneric and `doomgeneric_kindle.c`, the Kindle port |
-| `src/minecraft.c`, `src/triking.c`, `src/kio.h` | The two games, freestanding with raw syscalls |
-| `src/rd/` | rdgeneric, the Minecraft rd-132211 core |
 | `src/linux/` | The upstart job, `boot.sh` and the boot splash |
-| `src/rootfs/` | Files laid over Alpine: `own-init`, the app list, Quill's system prompt, `dashboard-fetch` |
+| `src/rootfs/` | Files laid over Alpine: `own-init`, the app list and Quill's system prompt |
 | `kindle/documents/` | The library scriptlets that install, start, stop and uninstall |
-| `tools/` | Cross compilers, fetch and release scripts, SSH helpers, the Dashboard's server |
+| `tools/` | Cross compilers, fetch and release scripts, SSH helpers |
 | `fonts/`, `third_party/` | The typefaces with their licences, and stb_truetype |
 
 ## Credits
 
 Inkwell was created by [Pragyaan Gaur](https://github.com/pragyaangaur/Inkwell). The Paperwhite 4 port is by Pietro Boccaletto.
 
-Inkwell stands on a lot of other people's work: [Alpine Linux](https://alpinelinux.org), [llama.cpp](https://github.com/ggml-org/llama.cpp), [SmolLM2](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) from Hugging Face (Q4_0 files by [bartowski](https://huggingface.co/bartowski)), [doomgeneric](https://github.com/ozkl/doomgeneric), id Software's Doom and its shareware episode, [stb_truetype](https://github.com/nothings/stb), the Inter, Cormorant Garamond, Caveat and JetBrains Mono typefaces, the chess symbols from DejaVu Sans, and the Kindle jailbreak community at [kindlemodding.org](https://kindlemodding.org). The jailbreak itself comes from that community, and Inkwell only starts where it ends.
+Inkwell stands on a lot of other people's work: [Alpine Linux](https://alpinelinux.org), [llama.cpp](https://github.com/ggml-org/llama.cpp), [SmolLM2](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) from Hugging Face (Q4_0 files by [bartowski](https://huggingface.co/bartowski)), [stb_truetype](https://github.com/nothings/stb), the Inter, Cormorant Garamond, Caveat and JetBrains Mono typefaces, and the Kindle jailbreak community at [kindlemodding.org](https://kindlemodding.org). The jailbreak itself comes from that community, and Inkwell only starts where it ends.
 
 ## Licence
 
-Inkwell's own code is under the MIT licence in `LICENSE`. The Doom port in `src/doom/` is under the GNU GPL version 2, like the Doom source it comes from. The fonts are under the SIL Open Font License, except the DejaVu chess symbols, which are under the Bitstream Vera licence. Each licence is in `fonts/`. The release image also contains Alpine's packages under their own licences.
+Inkwell's own code is under the MIT licence in `LICENSE`. The fonts are under the SIL Open Font License. Each licence is in `fonts/`. The release image also contains Alpine's packages under their own licences.

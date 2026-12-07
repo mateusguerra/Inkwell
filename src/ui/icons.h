@@ -200,9 +200,6 @@ static void icon_key(float cx, float cy, float s) {
     line(x1 - s * 0.13f, cy, x1 - s * 0.13f, cy + s * 0.1f, t, BLACK);
 }
 
-/* The black knight from the chess font. */
-static void icon_knight(float cx, float cy, float s) { glyph_center(&f_chess, (int)(s * 1.1f), 0x265E, cx, cy, BLACK); }
-
 /* A desk calendar with two rings and a marked day, for the Dashboard. */
 static void icon_calendar(float cx, float cy, float s) {
     float t = s * 0.06f, w = s * 0.66f, h = s * 0.6f, x = cx - w / 2, y = cy - h / 2 + s * 0.04f;
@@ -256,20 +253,14 @@ static void weather_icon(const char *name, float cx, float cy, float s) {
 
 static void icon(const char *name, float cx, float cy, float s) {
     if (!strcmp(name, "book")) icon_book(cx, cy, s);
-    else if (!strcmp(name, "skull")) icon_skull(cx, cy, s);
     else if (!strcmp(name, "globe")) icon_globe(cx, cy, s);
     else if (!strcmp(name, "page")) icon_page(cx, cy, s);
     else if (!strcmp(name, "pencil")) icon_pencil(cx, cy, s);
     else if (!strcmp(name, "wifi")) icon_wifi(cx, cy, s);
-    else if (!strcmp(name, "cube")) icon_cube(cx, cy, s);
-    else if (!strcmp(name, "crown")) icon_crown(cx, cy, s);
     else if (!strcmp(name, "gear")) icon_gear(cx, cy, s);
     else if (!strcmp(name, "quill")) icon_quill(cx, cy, s);
     else if (!strcmp(name, "terminal")) icon_terminal(cx, cy, s);
-    else if (!strcmp(name, "knight")) icon_knight(cx, cy, s);
-    else if (!strcmp(name, "paper")) icon_paper(cx, cy, s);
     else if (!strcmp(name, "key")) icon_key(cx, cy, s);
-    else if (!strcmp(name, "calendar")) icon_calendar(cx, cy, s);
     else icon_drop(cx, cy, s);
 }
 

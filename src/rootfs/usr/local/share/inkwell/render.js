@@ -1,4 +1,4 @@
-// render.js: the page renderer behind Books and arXiv. It runs under
+// render.js: the page renderer behind Books. It runs under
 // `mutool run` and keeps one document open, so turning a page doesn't
 // reload the file. One command per line on stdin, fields split by tabs:
 //   open <path> <w> <h> <em>   ok <pages> <reflowable> <title> <author>

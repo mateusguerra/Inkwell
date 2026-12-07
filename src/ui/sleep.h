@@ -61,22 +61,6 @@ static void draw_night(void) {
     text_center(&f_ui, 32, W / 2, H - 140, "press the power button to wake", 0xB0);
 }
 
-/* With sleep_screen = yes in linux/dashboard.conf, the Dashboard is the
- * sleep screen. It draws itself into the page (the framebuffer is shared)
- * and exits 0; anything else, and the night sky is drawn instead. */
-#define DASHBOARD_CONF "/mnt/us/linux/dashboard.conf"
-static int draw_dashboard_sleep(void) {
-    if (access(DASHBOARD_CONF, F_OK)) return 0;
-    pid_t pid = fork();
-    if (pid == 0) {
-        execl("/usr/local/bin/dashboard", "dashboard", "--sleep", (char *)0);
-        _exit(127);
-    }
-    int st = 0;
-    if (pid < 0 || waitpid(pid, &st, 0) != pid) return 0;
-    return WIFEXITED(st) && WEXITSTATUS(st) == 0;
-}
-
 static int stay_awake(void) {
     return (keyfd >= 0 || keyfd2 >= 0) && access(SSH_WIFI_FLAG, F_OK) == 0 && access(SSH_AWAKE_FLAG, F_OK) == 0;
 }
@@ -92,7 +76,7 @@ static void wait_for_power(void) {
 static void sleep_now(void) {
     snapshot page = snap(0, 0, W, H);
     int awake = stay_awake();
-    if (!draw_dashboard_sleep()) draw_night();
+    draw_night();
     if (awake) text_center(&f_ui, 28, W / 2, H - 86, "SSH over Wi-Fi stays on", 0x90);
     refresh_all();
     int light = -1;

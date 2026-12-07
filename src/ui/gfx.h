@@ -77,7 +77,7 @@ static void poly_fill(const float *xy, int n, unsigned char ink) {
     float ymin = 1e9f, ymax = -1e9f;
     for (int i = 0; i < n; i++) { ymin = fminf(ymin, xy[2 * i + 1]); ymax = fmaxf(ymax, xy[2 * i + 1]); }
     /* coverage per column; wide enough for the page either way round
-     * (the Dashboard draws 1448 wide when it lies down) */
+     * (rotated pages can be 1448 pixels wide) */
     static float acc[2048];
     int wmax = W < 2048 ? W : 2048;
     for (int y = (int)ymin; y <= (int)ymax; y++) {

@@ -9,7 +9,7 @@
  * the menu (page slider, contents, bookmarks, font size or view). The power
  * button puts the Kindle to sleep and wakes on the same page.
  * Usage: books           the library of /mnt/us/documents
- *        books <file> [title]  open one file, and Back leaves (arXiv uses this) */
+ *        books <file> [title]  open one file */
 #include "ui.h"
 #include <dirent.h>
 #include <pty.h>
