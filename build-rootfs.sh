@@ -58,7 +58,40 @@ chmod 1777 "$S/tmp"
 for font in fonts/Caveat-Medium.ttf fonts/Cormorant-*.ttf fonts/Inter-*.ttf fonts/JetBrainsMono-Regular.ttf; do
     cp "$font" "$S/usr/share/fonts/inkwell/"
 done
-for p in home splash wifi settings notes sketch browser term books sshapp quill quill-code inkllm tap; do cp out/$p "$S/usr/local/bin/"; done
+for p in home splash wifi bluetooth settings notes sketch browser term books sshapp quill quill-code inkllm tap; do cp out/$p "$S/usr/local/bin/"; done
+if [ ! -x downloads/bt/khp-release/kindle-hid-passthrough ] || [ ! -f downloads/bt/khp-release/dist/main.bin ]; then
+    echo "Bluetooth runtime missing: run tools/get-bt.sh first" >&2
+    exit 1
+fi
+KHP="$S/usr/local/lib/kindle-hid-passthrough"
+mkdir -p "$KHP"
+cp downloads/bt/khp-release/kindle-hid-passthrough "$KHP/"
+cp downloads/bt/khp-release/libsyscall_wrapper.so "$KHP/"
+cp -R downloads/bt/khp-release/dist "$KHP/"
+cp downloads/bt/khp-release/LICENSE "$KHP/" 2>/dev/null || cp downloads/bt/khp-release/LICENSE.txt "$KHP/"
+cp src/rootfs/usr/local/lib/modules/uhid.ko "$KHP/dist/kindle_hid_passthrough/modules/uhid-4.1.15-lab126-441761-rex.ko"
+chmod 755 "$KHP/kindle-hid-passthrough"
+cat > "$KHP/config.ini" <<'EOF'
+[paths]
+cache_dir = /mnt/base-us/linux/bt/cache
+devices_config = /mnt/base-us/linux/bt/devices.conf
+
+[connection]
+reconnect_delay = 5
+hci_reset_timeout = 10
+connect_timeout = 30
+transport_timeout = 30
+
+[protocol]
+type = classic
+
+[media_remote]
+enabled = false
+
+[logging]
+log_file = /mnt/base-us/linux/bt/bt-hid.log
+EOF
+chmod 755 "$S/usr/local/bin/bt-hid"
 cp "$S/usr/share/zoneinfo/$TZ_NAME" "$S/etc/localtime"
 echo "$TZ_NAME" > "$S/etc/timezone"
 ln -sf /usr/local/bin/kindle "$S/usr/bin/kindle"

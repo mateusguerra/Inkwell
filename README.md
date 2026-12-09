@@ -26,6 +26,7 @@ These clips are from a real Kindle Paperwhite 3. Some are sped up, and each capt
 - **Notes** saves plain text files to the `notes` folder on the Kindle's drive, so you can read them on a computer.
 - **Sketch** is a drawing pad that saves pictures to the `sketches` folder.
 - **Wi-Fi** scans for networks and joins them with the on-screen keyboard.
+- **Bluetooth** uses [Kindle HID Passthrough](https://github.com/zampierilucas/kindle-hid-passthrough) for BLE and Classic keyboards. Inkwell keeps its touchscreen manager and launches the upstream ARMv7 daemon only when Bluetooth is enabled or scanned; its Broadcom backend warms the PW4 chip through Amazon's service before taking over the UART. The release includes the upstream GPL-3.0-or-later license.
 - **SSH** lets another computer on the same Wi-Fi log in to the Kindle. It shows the address and port to connect to, sets a password, and can keep SSH working while the Kindle sleeps. [SSH over Wi-Fi](#ssh-over-wi-fi) has the details.
 - **Settings** restarts or powers off the Kindle, opens the normal Kindle UI once, draws the battery over the last day, and shows memory and storage.
 

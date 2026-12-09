@@ -98,6 +98,47 @@ static int text_len;
 #define ED_PX 40
 #define ED_LINE 54
 static rect del_btn;
+static int hw_shift, hw_caps;
+
+/* Translate Linux evdev key codes from a USB/Bluetooth keyboard into the
+ * ASCII subset supported by plain-text notes. */
+static int hardware_key(int code, int value) {
+    if (code == KEY_LEFTSHIFT || code == KEY_RIGHTSHIFT) { hw_shift = value != 0; return 0; }
+    if (value == 0) return 0;
+    if (code == KEY_CAPSLOCK) { hw_caps = !hw_caps; return 0; }
+    if (code == KEY_ENTER || code == KEY_KPENTER) return '\n';
+    if (code == KEY_BACKSPACE) return K_BACK;
+    if (code == KEY_SPACE) return ' ';
+    static const int codes[26] = {
+        KEY_A, KEY_B, KEY_C, KEY_D, KEY_E, KEY_F, KEY_G, KEY_H, KEY_I,
+        KEY_J, KEY_K, KEY_L, KEY_M, KEY_N, KEY_O, KEY_P, KEY_Q, KEY_R,
+        KEY_S, KEY_T, KEY_U, KEY_V, KEY_W, KEY_X, KEY_Y, KEY_Z
+    };
+    static const char lower[] = "abcdefghijklmnopqrstuvwxyz";
+    for (int i = 0; i < 26; i++) if (code == codes[i])
+        return (hw_shift != hw_caps) ? lower[i] - 'a' + 'A' : lower[i];
+    if (code >= KEY_1 && code <= KEY_0) {
+        static const char plain[] = "1234567890", shifted[] = "!@#$%^&*()";
+        int i = code - KEY_1;
+        if (i == 9) return hw_shift ? shifted[9] : plain[9];
+        return hw_shift ? shifted[i] : plain[i];
+    }
+    switch (code) {
+    case KEY_MINUS: return hw_shift ? '_' : '-';
+    case KEY_EQUAL: return hw_shift ? '+' : '=';
+    case KEY_LEFTBRACE: return hw_shift ? '{' : '[';
+    case KEY_RIGHTBRACE: return hw_shift ? '}' : ']';
+    case KEY_BACKSLASH: return hw_shift ? '|' : '\\';
+    case KEY_SEMICOLON: return hw_shift ? ':' : ';';
+    case KEY_APOSTROPHE: return hw_shift ? '"' : '\'';
+    case KEY_GRAVE: return hw_shift ? '~' : '`';
+    case KEY_COMMA: return hw_shift ? '<' : ',';
+    case KEY_DOT: return hw_shift ? '>' : '.';
+    case KEY_SLASH: return hw_shift ? '?' : '/';
+    case KEY_TAB: return '\t';
+    default: return 0;
+    }
+}
 
 typedef struct { int y, count, max_lines; char last[512]; } wrapctx;
 static void emit_line(const char *s, int n, void *v) {
@@ -189,6 +230,7 @@ static void edit(const char *file) {
         strftime(name, sizeof name, "note-%Y%m%d-%H%M%S.txt", localtime(&now));
     }
     text_len = 0;
+    hw_shift = hw_caps = 0;
     char path[160];
     snprintf(path, sizeof path, DIR_NOTES "/%s", name);
     FILE *f = file ? fopen(path, "r") : 0;
@@ -211,6 +253,20 @@ static void edit(const char *file) {
             continue;
         }
         if (e.type == EV_POWER) { save_or_warn(name); return; }
+        if (e.type == EV_TEXT_KEY) {
+            int c = hardware_key(e.x, e.y);
+            if (c == K_BACK) {
+                while (text_len > 0 && (text_buf[text_len - 1] & 0xC0) == 0x80) text_len--;
+                if (text_len > 0) text_len--;
+            } else if (c > 0 && text_len < MAXTEXT - 1) {
+                text_buf[text_len++] = (char)c;
+            } else continue;
+            text_buf[text_len] = 0;
+            draw_text_area();
+            refresh(0, area_top, W, area_h, WF_A2, 0, 0);
+            dirty = unsaved = 1;
+            continue;
+        }
         if (e.type == EV_DOWN) {
             if (hit(back_btn, e.x, e.y)) press_on(back_btn);
             else if (hit(del_btn, e.x, e.y)) press_on(del_btn);

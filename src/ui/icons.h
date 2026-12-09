@@ -200,6 +200,15 @@ static void icon_key(float cx, float cy, float s) {
     line(x1 - s * 0.13f, cy, x1 - s * 0.13f, cy + s * 0.1f, t, BLACK);
 }
 
+static void icon_bluetooth(float cx, float cy, float s) {
+    float t = s * 0.06f, h = s * 0.38f, w = s * 0.22f;
+    line(cx, cy - h, cx, cy + h, t, BLACK);
+    line(cx, cy - h, cx + w, cy - h * 0.45f, t, BLACK);
+    line(cx + w, cy - h * 0.45f, cx - w, cy + h * 0.45f, t, BLACK);
+    line(cx, cy + h, cx + w, cy + h * 0.45f, t, BLACK);
+    line(cx + w, cy + h * 0.45f, cx - w, cy - h * 0.45f, t, BLACK);
+}
+
 /* A desk calendar with two rings and a marked day, for the Dashboard. */
 static void icon_calendar(float cx, float cy, float s) {
     float t = s * 0.06f, w = s * 0.66f, h = s * 0.6f, x = cx - w / 2, y = cy - h / 2 + s * 0.04f;
@@ -260,6 +269,7 @@ static void icon(const char *name, float cx, float cy, float s) {
     else if (!strcmp(name, "gear")) icon_gear(cx, cy, s);
     else if (!strcmp(name, "quill")) icon_quill(cx, cy, s);
     else if (!strcmp(name, "terminal")) icon_terminal(cx, cy, s);
+    else if (!strcmp(name, "bluetooth")) icon_bluetooth(cx, cy, s);
     else if (!strcmp(name, "key")) icon_key(cx, cy, s);
     else icon_drop(cx, cy, s);
 }

@@ -448,6 +448,8 @@ static int text_wrap(font *f, int px, const char *t, int max_w, void (*emit)(con
  * has two that both claim KEY_POWER, the PMIC's (bd71827-power) and the
  * SoC's (snvs-powerkey), so both are read. */
 static int touchfd = -1, keyfd = -1, keyfd2 = -1;
+#define TEXT_KEY_FDS 4
+static int text_key_fds[TEXT_KEY_FDS] = {-1, -1, -1, -1};
 static int tx0, tx1, ty0, ty1;
 
 /* Where the finger last was, kept across apps. The kernel only reports a
@@ -469,7 +471,7 @@ static void touch_load(void) {
 
 
 static void input_open(void) {
-    for (int n = 0; n < 8; n++) {
+    for (int n = 0; n < 32; n++) {
         char path[32], name[64] = "";
         snprintf(path, sizeof path, "/dev/input/event%d", n);
         int fd = open(path, O_RDONLY | O_NONBLOCK);
@@ -483,14 +485,25 @@ static void input_open(void) {
         } else if ((keyfd < 0 || keyfd2 < 0) && (strstr(name, "onkey") || (board_pw4() && strstr(name, "power")))) {
             if (keyfd < 0) keyfd = fd; else keyfd2 = fd;
         } else {
-            close(fd);
+            unsigned long bits[(KEY_MAX + 8 * sizeof(unsigned long)) / (8 * sizeof(unsigned long))];
+            memset(bits, 0, sizeof bits);
+            if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof bits), bits) >= 0 &&
+                (bits[KEY_A / (8 * sizeof(unsigned long))] & (1UL << (KEY_A % (8 * sizeof(unsigned long))))) &&
+                (bits[KEY_ENTER / (8 * sizeof(unsigned long))] & (1UL << (KEY_ENTER % (8 * sizeof(unsigned long)))))) {
+                int slot;
+                for (slot = 0; slot < TEXT_KEY_FDS && text_key_fds[slot] >= 0; slot++) {}
+                if (slot < TEXT_KEY_FDS) text_key_fds[slot] = fd;
+                else close(fd);
+            } else {
+                close(fd);
+            }
         }
     }
 }
 
 /* EV_DOWN when a finger lands, EV_MOVE while it drags, EV_TAP when it lifts
  * (with the position where it landed, plus where it lifted in ux, uy). */
-enum { EV_NONE, EV_TAP, EV_POWER, EV_DOWN, EV_MOVE };
+enum { EV_NONE, EV_TAP, EV_POWER, EV_DOWN, EV_MOVE, EV_TEXT_KEY };
 typedef struct { int type, x, y, ux, uy; } event;
 
 /* Events are queued, because several can arrive while the panel is busy
@@ -560,6 +573,13 @@ static void input_events(int quiet) {
     struct input_event ev[64];
     long n;
     if (power_pressed() && !quiet) evq_push((event){EV_POWER, 0, 0, 0, 0});
+    for (int k = 0; k < TEXT_KEY_FDS; k++) {
+        if (text_key_fds[k] < 0) continue;
+        while ((n = read(text_key_fds[k], ev, sizeof ev)) > 0)
+            for (int i = 0; i < n / (long)sizeof *ev; i++)
+                if (!quiet && ev[i].type == EV_KEY)
+                    evq_push((event){EV_TEXT_KEY, ev[i].code, ev[i].value, 0, 0});
+    }
     while (touchfd >= 0 && (n = read(touchfd, ev, sizeof ev)) > 0)
         for (int i = 0; i < n / (long)sizeof *ev; i++) {
             struct input_event *e = &ev[i];
@@ -597,8 +617,9 @@ static event input_wait(int timeout_ms) {
         if (left <= 0 && !(first && timeout_ms == 0)) break;
         if (left < 0) left = 0;
         int step = left > 60000 ? 60000 : (int)left;
-        struct pollfd p[3] = {{touchfd, POLLIN, 0}, {keyfd, POLLIN, 0}, {keyfd2, POLLIN, 0}};
-        if (poll(p, 3, step) > 0) { input_read(); continue; }
+        struct pollfd p[3 + TEXT_KEY_FDS] = {{touchfd, POLLIN, 0}, {keyfd, POLLIN, 0}, {keyfd2, POLLIN, 0}};
+        for (int k = 0; k < TEXT_KEY_FDS; k++) p[3 + k] = (struct pollfd){text_key_fds[k], POLLIN, 0};
+        if (poll(p, 3 + TEXT_KEY_FDS, step) > 0) { input_read(); continue; }
         idle_check();
     }
     if (evq_head == evq_tail) return (event){EV_NONE, 0, 0, 0, 0};

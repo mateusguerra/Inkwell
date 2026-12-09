@@ -1,4 +1,4 @@
-# Label|icon|command. Icons: quill, globe, pencil, page, book, terminal, wifi, key, gear
+# Label|icon|command. Icons: quill, globe, pencil, page, book, terminal, wifi, Bluetooth, key, gear
 Quill|quill|/usr/local/bin/quill
 Browser|globe|/usr/local/bin/browser
 Sketch|pencil|/usr/local/bin/sketch
@@ -6,5 +6,6 @@ Notes|page|/usr/local/bin/notes
 Books|book|/usr/local/bin/books
 Terminal|terminal|/usr/local/bin/term
 Wi-Fi|wifi|/usr/local/bin/wifi
+Bluetooth|bluetooth|/usr/local/bin/bluetooth
 SSH|key|/usr/local/bin/sshapp
 Settings|gear|/usr/local/bin/settings

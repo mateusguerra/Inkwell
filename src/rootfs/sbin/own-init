@@ -47,6 +47,9 @@ bat_status() {
 }
 [ -s /mnt/us/linux/light ] && cat /mnt/us/linux/light > $LIGHT/brightness
 
+# The Bluetooth daemon starts only when its app is opened. Loading Bumble and
+# the Kindle HCI/module at boot can cost memory and destabilize startup.
+
 # Networking comes up in the background so the home screen appears first.
 (
     # USB: the Kindle is 192.168.15.244 and hands the computer an address.
@@ -125,6 +128,31 @@ while :; do
 done
 
 splash "$(case $rc in 12) echo "powered off" ;; 10) echo "off to the Kindle UI" ;; *) echo "restarting" ;; esac)"
+if [ -f /run/own/bt-hid.pid ]; then
+    btpid=$(cat /run/own/bt-hid.pid)
+    kill "$btpid" 2>/dev/null
+    # Give the bridge time to stop the upstream host-root daemon cleanly. If
+    # it survives, boot.sh's loop-device release would otherwise see open files.
+    i=0
+    while [ $i -lt 60 ]; do
+        kill -0 "$btpid" 2>/dev/null || break
+        sleep 0.25
+        i=$((i + 1))
+    done
+    kill -0 "$btpid" 2>/dev/null && kill -9 "$btpid" 2>/dev/null
+fi
+if [ -f /run/own/khp.pid ]; then
+    khppid=$(cat /run/own/khp.pid)
+    kill "$khppid" 2>/dev/null
+    i=0
+    while [ $i -lt 20 ]; do
+        kill -0 "$khppid" 2>/dev/null || break
+        sleep 0.25
+        i=$((i + 1))
+    done
+    kill -0 "$khppid" 2>/dev/null && kill -9 "$khppid" 2>/dev/null
+    rm -f /run/own/khp.pid
+fi
 for f in /run/dropbear.pid /run/wpa_supplicant.pid /run/udhcpc.wlan0.pid; do
     [ -f $f ] && kill "$(cat $f)" 2>/dev/null
 done

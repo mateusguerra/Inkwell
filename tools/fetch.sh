@@ -44,4 +44,5 @@ get https://github.com/ggml-org/llama.cpp/archive/refs/tags/v0.7.0.tar.gz $D/lla
 [ -d $D/llama/llama.cpp-0.7.0 ] || tar -xzf $D/llama/src.tar.gz -C $D/llama
 
 tools/get-models.sh
+tools/get-bt.sh
 echo "downloads are ready"

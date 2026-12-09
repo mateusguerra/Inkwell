@@ -1,0 +1,523 @@
+#!/usr/bin/python3
+"""Inkwell control bridge for the upstream Kindle HID Passthrough daemon.
+
+The upstream daemon runs in the Kindle host root so its Broadcom backend can
+hand the UART back to Amazon's bsa_server correctly. Inkwell talks to this
+small Unix socket API and only starts the upstream daemon on Enable or Scan.
+"""
+import asyncio
+import json
+import logging
+import os
+import re
+import signal
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+import shutil
+
+STATE_DIR = "/mnt/us/linux/bt"
+CONFIG_PATH = os.path.join(STATE_DIR, "config.json")
+DEVICES_PATH = os.path.join(STATE_DIR, "devices.conf")
+SOCK_PATH = "/run/own/bt.sock"
+PID_PATH = "/run/own/bt-hid.pid"
+KHP_PID_PATH = "/run/own/khp.pid"
+HOST_ROOT = "/proc/1/root"
+KHP_LOCAL = "/usr/local/lib/kindle-hid-passthrough"
+KHP_LOCAL_BIN = os.path.join(KHP_LOCAL, "kindle-hid-passthrough")
+# The bridge runs inside Alpine, where /mnt/own is not mounted. The upstream
+# executable runs after chrooting back to the Kindle host, where the Alpine
+# image is mounted at /mnt/own.
+KHP_HOST_BIN = "/mnt/own/usr/local/lib/kindle-hid-passthrough/kindle-hid-passthrough"
+KHP_BASE = "/mnt/own/usr/local/lib/kindle-hid-passthrough"
+USER_BASE = "/mnt/base-us/linux/bt"
+KHP_LOG_PATH = os.path.join(STATE_DIR, "bt-hid.log")
+API = "http://127.0.0.1:8321"
+
+khp = None
+config = {"enabled": True}
+last_error = ""
+pending_state = ""
+operation_lock = threading.Lock()
+pair_log_offset = 0
+
+
+def load_config():
+    global config
+    try:
+        with open(CONFIG_PATH) as f:
+            config = json.load(f)
+    except (OSError, ValueError):
+        config = {"enabled": True}
+
+
+def save_config():
+    os.makedirs(STATE_DIR, exist_ok=True)
+    tmp = CONFIG_PATH + ".new"
+    with open(tmp, "w") as f:
+        json.dump(config, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, CONFIG_PATH)
+
+
+def ensure_khp_config():
+    os.makedirs(os.path.join(STATE_DIR, "cache"), exist_ok=True)
+
+
+def host_command(chroot, *args, timeout=10):
+    return subprocess.run(
+        [chroot, HOST_ROOT, *args],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        timeout=timeout,
+    )
+
+
+def ensure_broadcom_bt(chroot):
+    """Start Kindle's minimal BT services before taking over the PW4 UART.
+
+    Inkwell's upstart task deliberately holds Amazon's dbus job at
+    "starting", so LIPC and btfd are unavailable unless we start the system
+    bus and the two Bluetooth jobs on demand. This does not start lab126 or
+    the Kindle UI.
+    """
+    if not os.path.exists(os.path.join(HOST_ROOT, "dev/ttymxc2")):
+        return
+
+    bus_socket = os.path.join(HOST_ROOT, "var/run/dbus/system_bus_socket")
+    if not os.path.exists(bus_socket):
+        result = host_command(
+            chroot, "/usr/bin/dbus-daemon", "--system", "--fork", timeout=10
+        )
+        if result.returncode != 0 and not os.path.exists(bus_socket):
+            raise RuntimeError(f"Could not start Kindle D-Bus: {result.stdout.strip()}")
+
+    def ensure_job(name):
+        status = host_command(chroot, "/sbin/initctl", "status", name)
+        if status.returncode == 0 and "start/running" in status.stdout:
+            return
+        started = host_command(chroot, "/sbin/initctl", "start", name, timeout=15)
+        if started.returncode != 0:
+            status = host_command(chroot, "/sbin/initctl", "status", name)
+            if status.returncode != 0 or "start/running" not in status.stdout:
+                raise RuntimeError(
+                    f"Could not start Kindle {name}: {started.stdout.strip()}"
+                )
+
+    ensure_job("btfd")
+    ensure_job("btd")
+    enabled = host_command(
+        chroot,
+        "/usr/bin/lipc-set-prop", "-s", "com.lab126.btfd", "BTenable", "1:1",
+    )
+    if enabled.returncode != 0:
+        raise RuntimeError(f"Could not enable Kindle Bluetooth: {enabled.stdout.strip()}")
+
+    state_value = "unavailable"
+    for _ in range(60):
+        state = host_command(
+            chroot, "/usr/bin/lipc-get-prop", "com.lab126.btfd", "BTstate"
+        )
+        state_value = state.stdout.strip() if state.returncode == 0 else state.stdout.strip()
+        try:
+            with open("/proc/bluetooth/btenable") as f:
+                kernel_state = f.read().strip()
+        except OSError:
+            kernel_state = ""
+        if state.returncode == 0 and state.stdout.strip() == "1" and kernel_state == "1":
+            return
+        time.sleep(0.25)
+    raise RuntimeError(
+        "Kindle Bluetooth did not stay enabled "
+        f"(LIPC BTstate={state_value or 'unknown'}, btenable={kernel_state or 'unknown'})"
+    )
+
+
+def api(path, timeout=4):
+    req = urllib.request.Request(API + path, headers={"Connection": "close"})
+    with urllib.request.urlopen(req, timeout=timeout) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def start_khp():
+    global khp, last_error
+    if not config.get("enabled", True):
+        last_error = "Bluetooth is disabled"
+        return False
+    try:
+        api("/health", timeout=1)
+        return True
+    except Exception:
+        pass
+    if khp is not None and khp.poll() is None:
+        # The daemon may still be binding its API or preparing the controller.
+        pass
+    else:
+        if not os.path.isfile(KHP_LOCAL_BIN):
+            last_error = "Upstream Bluetooth runtime is missing from this image"
+            return False
+        ensure_khp_config()
+        os.makedirs("/run/own", exist_ok=True)
+        log_path = os.path.join(STATE_DIR, "bt-hid.log")
+        chroot = shutil.which("chroot")
+        if not chroot:
+            last_error = "chroot utility is missing"
+            return False
+        try:
+            ensure_broadcom_bt(chroot)
+            log = open(log_path, "ab", buffering=0)
+            env = os.environ.copy()
+            env["KINDLE_HID_BASE"] = KHP_BASE
+            env["HOME"] = USER_BASE
+            khp = subprocess.Popen(
+                [chroot, HOST_ROOT, KHP_HOST_BIN, "--daemon"],
+                cwd=KHP_LOCAL,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                env=env,
+                close_fds=True,
+            )
+            with open(KHP_PID_PATH, "w") as f:
+                f.write(str(khp.pid))
+        except OSError as e:
+            last_error = f"Could not start upstream daemon: {e}"
+            return False
+    for _ in range(60):
+        if khp is not None and khp.poll() is not None:
+            last_error = f"Bluetooth daemon exited ({khp.returncode}); see linux/bt/bt-hid.log"
+            khp = None
+            return False
+        try:
+            api("/health", timeout=1)
+            last_error = ""
+            return True
+        except Exception:
+            time.sleep(0.25)
+    last_error = "Bluetooth daemon did not start; see linux/bt/bt-hid.log"
+    return False
+
+
+def query(path):
+    try:
+        return api(path)
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
+def devices_from_file():
+    result = []
+    try:
+        with open(DEVICES_PATH) as f:
+            for line in f:
+                parts = line.strip().split(None, 2)
+                if len(parts) < 2 or parts[0].startswith("#"):
+                    continue
+                result.append({
+                    "address": parts[0].split("/")[0].upper(),
+                    "protocol": parts[1].lower(),
+                    "name": parts[2] if len(parts) > 2 else parts[0],
+                })
+    except OSError:
+        pass
+    return result
+
+
+def atomic_write(path, data, mode):
+    """Replace a state file completely so a power cut cannot leave it partial."""
+    tmp = path + ".new"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def forget_device_offline(address):
+    """Remove a pairing from persistent files when the upstream API is down."""
+    address = address.split("/")[0].upper()
+    try:
+        with open(DEVICES_PATH, "r", encoding="utf-8") as f:
+            lines = f.readlines()
+    except FileNotFoundError:
+        lines = []
+
+    kept = []
+    config_removed = False
+    for line in lines:
+        fields = line.strip().split()
+        if fields and not fields[0].startswith("#") and fields[0] != "*":
+            if fields[0].split("/")[0].upper() == address:
+                config_removed = True
+                continue
+        kept.append(line)
+
+    keys_path = os.path.join(STATE_DIR, "cache", "pairing_keys.json")
+    keys_data = None
+    keys_removed = False
+    if os.path.exists(keys_path):
+        with open(keys_path, "r", encoding="utf-8") as f:
+            keys_data = json.load(f)
+        if not isinstance(keys_data, dict):
+            raise ValueError("pairing key cache has an unexpected format")
+        for namespace in keys_data.values():
+            if not isinstance(namespace, dict):
+                continue
+            for key in list(namespace):
+                if key.split("/")[0].upper() == address:
+                    del namespace[key]
+                    keys_removed = True
+
+    if not config_removed and not keys_removed:
+        return False
+    if keys_removed and keys_data is not None:
+        atomic_write(keys_path, json.dumps(keys_data, indent=2).encode("utf-8"), 0o600)
+    if config_removed:
+        atomic_write(DEVICES_PATH, "".join(kept).encode("utf-8"), 0o644)
+    return True
+
+
+def pairing_pin_from_log():
+    try:
+        with open(KHP_LOG_PATH, "rb") as f:
+            if f.seek(0, os.SEEK_END) < pair_log_offset:
+                f.seek(0)
+            else:
+                f.seek(pair_log_offset)
+            lines = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return ""
+    for line in reversed(lines):
+        match = re.search(r"Display PIN:\s*(\d{6})\b", line)
+        if match:
+            return match.group(1)
+    return ""
+
+
+def format_status():
+    status = query("/status") if start_khp_if_active() else {}
+    scan = query("/scan-status") if status else {}
+    pairing = query("/pair-status") if status else {}
+    pairing_pin = pairing_pin_from_log() if pairing.get("pairing") else ""
+    devices = status.get("devices", []) if status else devices_from_file()
+    connections = status.get("connections", []) if status else []
+    connected = {d.get("address", "").upper() for d in connections}
+    if pending_state:
+        state, error = pending_state, ""
+    elif not config.get("enabled", True):
+        state, error = "disabled", ""
+    elif not status:
+        state = "disabled" if not config.get("enabled", True) else "stopped"
+        error = last_error
+    elif status.get("scanning"):
+        state, error = "scanning", ""
+    elif status.get("pairing"):
+        state, error = "connecting", ""
+    elif connected:
+        state, error = "connected", ""
+    else:
+        state, error = "idle", ""
+    if scan.get("ok") is False and scan.get("error") and scan.get("error") != "No scan in progress":
+        error = str(scan["error"])
+    if pairing.get("ok") is False and pairing.get("error") and pairing.get("error") != "No pairing in progress":
+        error = str(pairing["error"])
+    lines = [f"STATE {state} 1 {error}"]
+    if pairing_pin:
+        lines.append(f"PIN {pairing_pin}")
+    for d in devices:
+        addr = str(d.get("address", "")).upper()
+        if not addr:
+            continue
+        name = str(d.get("name") or addr).replace("\t", " ").replace("\n", " ")
+        proto = str(d.get("protocol", "ble")).lower()
+        lines.append(f"PAIRED {addr}\t{name}\t{1 if addr in connected else 0}\t1\t{proto}")
+    for d in scan.get("devices", []) if scan else []:
+        addr = str(d.get("address", "")).upper()
+        if not addr or any(p.get("address", "").upper() == addr for p in devices):
+            continue
+        name = str(d.get("name") or addr).replace("\t", " ").replace("\n", " ")
+        proto = str(d.get("protocol", "ble")).lower()
+        lines.append(f"AVAIL {addr}\t{name}\t{int(d.get('rssi') or 0)}\t{proto}")
+    lines.append("END")
+    return "\n".join(lines) + "\n"
+
+
+def start_khp_if_active():
+    try:
+        api("/health", timeout=1)
+        return True
+    except Exception:
+        return False
+
+
+def begin_operation(action):
+    """Start slow hardware work off the UI request path."""
+    global pending_state, last_error
+    with operation_lock:
+        if pending_state:
+            return False
+        pending_state = "starting"
+        last_error = ""
+
+    def run():
+        global pending_state, last_error
+        try:
+            if not start_khp():
+                return
+            query("/start")
+            if action == "scan":
+                response = query("/scan")
+                if not response.get("ok"):
+                    last_error = str(response.get("error") or "Scan could not start")
+        except Exception as e:
+            last_error = str(e)
+        finally:
+            with operation_lock:
+                pending_state = ""
+
+    threading.Thread(target=run, name="bt-hid-operation", daemon=True).start()
+    return True
+
+
+def handle_cmd(line):
+    global last_error, pair_log_offset
+    parts = line.strip().split(None, 3)
+    if not parts:
+        return "ERR empty command\n"
+    cmd = parts[0].upper()
+    if cmd == "STATUS":
+        return format_status()
+    if cmd == "ENABLE":
+        config["enabled"] = True
+        save_config()
+        return "OK\n" if begin_operation("enable") else "OK\n"
+    if cmd == "DISABLE":
+        config["enabled"] = False
+        save_config()
+        if start_khp_if_active():
+            query("/stop")
+        return "OK\n"
+    if cmd == "SCAN":
+        if not begin_operation("scan"):
+            return "OK\n"
+        return "OK\n"
+    if cmd in ("PAIR", "CONNECT") and len(parts) >= 2:
+        if cmd == "PAIR" and not query("/pair-status").get("pairing"):
+            try:
+                pair_log_offset = os.path.getsize(KHP_LOG_PATH)
+            except OSError:
+                pair_log_offset = 0
+        addr = urllib.parse.quote(parts[1], safe=":")
+        proto = urllib.parse.quote(parts[2].lower() if len(parts) > 2 else "ble")
+        endpoint = "pair" if cmd == "PAIR" else "connect"
+        name = urllib.parse.quote(parts[3], safe="") if cmd == "PAIR" and len(parts) > 3 else ""
+        suffix = f"&name={name}" if name else ""
+        result = query(f"/{endpoint}?addr={addr}&protocol={proto}{suffix}")
+        return "OK\n" if result.get("ok") else f"ERR {result.get('error', cmd.lower() + ' failed')}\n"
+    if cmd == "DISCONNECT" and len(parts) >= 2:
+        addr = urllib.parse.quote(parts[1], safe=":")
+        return "OK\n" if query(f"/disconnect?addr={addr}").get("ok") else "ERR disconnect failed\n"
+    if cmd == "FORGET" and len(parts) >= 2:
+        addr = urllib.parse.quote(parts[1], safe=":")
+        if start_khp_if_active():
+            result = query(f"/remove?addr={addr}")
+            return "OK\n" if result.get("ok") else f"ERR {result.get('error', 'remove failed')}\n"
+        try:
+            return "OK\n" if forget_device_offline(parts[1]) else "ERR device not found\n"
+        except (OSError, ValueError, json.JSONDecodeError) as e:
+            return f"ERR could not forget device: {e}\n"
+    if cmd == "RECONNECT":
+        if not start_khp():
+            return f"ERR {last_error}\n"
+        return "OK\n" if query("/start").get("ok") else "ERR Bluetooth start failed\n"
+    return "ERR unsupported command\n"
+
+
+async def run_daemon():
+    global khp
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    load_config()
+    os.makedirs("/run/own", exist_ok=True)
+    if os.path.exists(SOCK_PATH):
+        os.unlink(SOCK_PATH)
+    with open(PID_PATH, "w") as f:
+        f.write(str(os.getpid()))
+
+    async def client_cb(reader, writer):
+        try:
+            data = await asyncio.wait_for(reader.readline(), timeout=3.0)
+            response = await asyncio.to_thread(handle_cmd, data.decode("utf-8", "replace"))
+            writer.write(response.encode("utf-8"))
+            await writer.drain()
+        except Exception:
+            logging.exception("Bluetooth control request failed")
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    server = await asyncio.start_unix_server(client_cb, path=SOCK_PATH)
+    os.chmod(SOCK_PATH, 0o666)
+    stop_event = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, stop_event.set)
+    await stop_event.wait()
+    if start_khp_if_active():
+        query("/stop")
+        time.sleep(2)
+    if khp is not None and khp.poll() is None:
+        khp.terminate()
+        try:
+            await asyncio.to_thread(khp.wait, 12)
+        except subprocess.TimeoutExpired:
+            khp.kill()
+    try:
+        os.unlink(KHP_PID_PATH)
+    except OSError:
+        pass
+    server.close()
+    await server.wait_closed()
+    try:
+        os.unlink(SOCK_PATH)
+        os.unlink(PID_PATH)
+    except OSError:
+        pass
+
+
+def send_cli(cmd):
+    import socket
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(8.0)
+    s.connect(SOCK_PATH)
+    s.sendall((cmd.strip() + "\n").encode("utf-8"))
+    chunks = []
+    while True:
+        data = s.recv(4096)
+        if not data:
+            break
+        chunks.append(data)
+    s.close()
+    sys.stdout.write(b"".join(chunks).decode("utf-8", "replace"))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) >= 2 and sys.argv[1] == "daemon":
+        asyncio.run(run_daemon())
+    elif len(sys.argv) >= 2:
+        send_cli(" ".join(sys.argv[1:]))
+    else:
+        print("usage: bt-hid daemon | bt-hid STATUS|ENABLE|DISABLE|SCAN|PAIR addr [protocol]")
+        sys.exit(1)
